@@ -15,8 +15,6 @@ CREATE TABLE IF NOT EXISTS cart (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE INDEX IF NOT EXISTS idx_cart_customer_id ON cart(customer_id);
-
 -- =====================================================
 -- Table: cart_item
 -- Purpose: Items in a shopping cart
@@ -32,7 +30,6 @@ CREATE TABLE IF NOT EXISTS cart_item (
     CONSTRAINT uq_cart_item_cart_article UNIQUE (cart_id, article_id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_cart_item_cart_id ON cart_item(cart_id);
 CREATE INDEX IF NOT EXISTS idx_cart_item_store_id ON cart_item(store_id);
 
 -- =====================================================
@@ -45,7 +42,7 @@ CREATE TABLE IF NOT EXISTS order_checkout (
     customer_id VARCHAR(36) NOT NULL,
     idempotency_key VARCHAR(36),
     request_hash VARCHAR(255) NOT NULL,
-    total_amount BIGINT NOT NULL,
+    total_amount BIGINT NOT NULL CHECK (total_amount >= 0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -63,17 +60,17 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_checkout_customer_idempotency ON order_che
 -- =====================================================
 CREATE TABLE IF NOT EXISTS customer_order (
     id VARCHAR(36) PRIMARY KEY,
-    checkout_id VARCHAR(36) REFERENCES order_checkout(id),
+    checkout_id VARCHAR(36) NOT NULL REFERENCES order_checkout(id),
     customer_id VARCHAR(36) NOT NULL,
-    customer_display_name VARCHAR(255),
+    customer_display_name VARCHAR(255) NOT NULL,
     store_id VARCHAR(36) NOT NULL,
     store_name VARCHAR(255) NOT NULL,
     status VARCHAR(20) NOT NULL,
-    pickup_code VARCHAR(6),
+    pickup_code VARCHAR(6) NOT NULL,
     pickup_slot_start TIMESTAMPTZ NOT NULL,
     pickup_slot_end TIMESTAMPTZ NOT NULL,
     pickup_delay_min INTEGER,
-    total_amount BIGINT NOT NULL,
+    total_amount BIGINT NOT NULL CHECK (total_amount >= 0),
     currency VARCHAR(3) NOT NULL DEFAULT 'EUR',
     payment_mode VARCHAR(20) NOT NULL,
     payment_status VARCHAR(20) NOT NULL,
@@ -112,9 +109,9 @@ CREATE TABLE IF NOT EXISTS order_line (
     order_id VARCHAR(36) NOT NULL REFERENCES customer_order(id),
     article_id VARCHAR(36) NOT NULL,
     label VARCHAR(255) NOT NULL,
-    unit_price BIGINT NOT NULL,
+    unit_price BIGINT NOT NULL CHECK (unit_price >= 0),
     quantity INTEGER NOT NULL CHECK (quantity > 0),
-    line_total BIGINT NOT NULL,
+    line_total BIGINT NOT NULL CHECK (line_total >= 0),
     -- Verify line_total calculation
     CONSTRAINT chk_line_total CHECK (line_total = unit_price * quantity)
 );
