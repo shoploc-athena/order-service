@@ -1,6 +1,7 @@
 package com.shoploc.order.migration;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -20,6 +21,17 @@ class FlywayMigrationIntegrationTest {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @BeforeEach
+    void cleanupDatabase() {
+        // Clean tables in reverse dependency order to avoid FK violations
+        jdbcTemplate.execute("TRUNCATE TABLE order_status_history CASCADE");
+        jdbcTemplate.execute("TRUNCATE TABLE order_line CASCADE");
+        jdbcTemplate.execute("TRUNCATE TABLE customer_order CASCADE");
+        jdbcTemplate.execute("TRUNCATE TABLE order_checkout CASCADE");
+        jdbcTemplate.execute("TRUNCATE TABLE cart_item CASCADE");
+        jdbcTemplate.execute("TRUNCATE TABLE cart CASCADE");
+    }
+
     @Test
     void testAllTablesCreated() {
         List<Map<String, Object>> tables = jdbcTemplate.queryForList(
@@ -36,26 +48,15 @@ class FlywayMigrationIntegrationTest {
 
     @Test
     void testStatusConstraint() {
-        // Invalid status rejected
-        assertThatThrownBy(() ->
-            jdbcTemplate.update(
-                "INSERT INTO order_checkout (id, customer_id, request_hash, total_amount) " +
-                "VALUES ('550e8400-e29b-41d4-a716-446655440000', '660e8400-e29b-41d4-a716-446655440001', 'hash', 5000)"
-            )
-        ).isInstanceOf(DataIntegrityViolationException.class).isNull(); // Will fail if no constraint violation
-
-        // Now create a valid checkout
-        jdbcTemplate.update(
-            "INSERT INTO order_checkout (id, customer_id, request_hash, total_amount) " +
-            "VALUES ('550e8400-e29b-41d4-a716-446655440000', '660e8400-e29b-41d4-a716-446655440001', 'hash', 5000)"
-        );
+        setupCheckout();
 
         // Invalid order status rejected
         assertThatThrownBy(() ->
             jdbcTemplate.update(
                 "INSERT INTO customer_order (id, checkout_id, customer_id, customer_display_name, store_id, store_name, " +
                 "status, pickup_code, pickup_slot_start, pickup_slot_end, total_amount, payment_mode, payment_status) " +
-                "VALUES ('101e8400-e29b-41d4-a716-446655440000', '550e8400-e29b-41d4-a716-446655440000', " +
+                "VALUES ('101e8400-e29b-41d4-a716-446655440000', " +
+                "(SELECT id FROM order_checkout LIMIT 1), " +
                 "'660e8400-e29b-41d4-a716-446655440001', 'Customer', '860e8400-e29b-41d4-a716-446655440003', 'Store', " +
                 "'INVALID', 'ABC123', NOW(), NOW() + INTERVAL '1 hour', 5000, 'ON_SITE', 'TO_PAY')"
             )
@@ -64,17 +65,22 @@ class FlywayMigrationIntegrationTest {
         // Valid statuses accepted
         for (String status : new String[]{"CONFIRMED", "PREPARING", "READY", "COLLECTED", "CANCELLED", "EXPIRED"}) {
             String id = "10" + System.nanoTime() % 100000 + "-e29b-41d4-a716-446655440000";
-            jdbcTemplate.update(
-                "INSERT INTO customer_order (id, checkout_id, customer_id, customer_display_name, store_id, store_name, " +
-                "status, pickup_code, pickup_slot_start, pickup_slot_end, total_amount, payment_mode, payment_status) " +
-                "VALUES ('" + id + "', '550e8400-e29b-41d4-a716-446655440000', " +
-                "'660e8400-e29b-41d4-a716-446655440001', 'Customer', '860e8400-e29b-41d4-a716-446655440003', 'Store', " +
-                "'" + status + "', 'ABC" + System.nanoTime() % 999 + "', NOW(), NOW() + INTERVAL '1 hour', 5000, 'ON_SITE', 'TO_PAY')"
-            );
+            insertOrderWithStatus(status, id);
         }
 
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM customer_order", Integer.class))
             .isEqualTo(6);
+    }
+
+    private void insertOrderWithStatus(String status, String orderId) {
+        String checkoutId = jdbcTemplate.queryForObject("SELECT id FROM order_checkout LIMIT 1", String.class);
+        jdbcTemplate.update(
+            "INSERT INTO customer_order (id, checkout_id, customer_id, customer_display_name, store_id, store_name, " +
+            "status, pickup_code, pickup_slot_start, pickup_slot_end, total_amount, payment_mode, payment_status) " +
+            "VALUES ('" + orderId + "', '" + checkoutId + "', " +
+            "'660e8400-e29b-41d4-a716-446655440001', 'Customer', '860e8400-e29b-41d4-a716-446655440003', 'Store', " +
+            "'" + status + "', 'ABC" + System.nanoTime() % 999 + "', NOW(), NOW() + INTERVAL '1 hour', 5000, 'ON_SITE', 'TO_PAY')"
+        );
     }
 
     @Test
