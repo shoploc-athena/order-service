@@ -11,6 +11,7 @@ import com.shoploc.order.testcontainers.TestcontainersConfiguration;
 
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.*;
 
@@ -55,31 +56,35 @@ class FlywayMigrationIntegrationTest {
             jdbcTemplate.update(
                 "INSERT INTO customer_order (id, checkout_id, customer_id, customer_display_name, store_id, store_name, " +
                 "status, pickup_code, pickup_slot_start, pickup_slot_end, total_amount, payment_mode, payment_status) " +
-                "VALUES ('101e8400-e29b-41d4-a716-446655440000', " +
+                "VALUES ('" + UUID.randomUUID() + "'::uuid, " +
                 "(SELECT id FROM order_checkout LIMIT 1), " +
-                "'660e8400-e29b-41d4-a716-446655440001', 'Customer', '860e8400-e29b-41d4-a716-446655440003', 'Store', " +
+                "'660e8400-e29b-41d4-a716-446655440001'::uuid, 'Customer', '860e8400-e29b-41d4-a716-446655440003'::uuid, 'Store', " +
                 "'INVALID', 'ABC123', NOW(), NOW() + INTERVAL '1 hour', 5000, 'ON_SITE', 'TO_PAY')"
             )
         ).isInstanceOf(DataIntegrityViolationException.class);
 
         // Valid statuses accepted
         for (String status : new String[]{"CONFIRMED", "PREPARING", "READY", "COLLECTED", "CANCELLED", "EXPIRED"}) {
-            String id = "10" + System.nanoTime() % 100000 + "-e29b-41d4-a716-446655440000";
-            insertOrderWithStatus(status, id);
+            insertOrderWithStatus(status);
         }
 
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM customer_order", Integer.class))
             .isEqualTo(6);
     }
 
-    private void insertOrderWithStatus(String status, String orderId) {
-        String checkoutId = jdbcTemplate.queryForObject("SELECT id FROM order_checkout LIMIT 1", String.class);
+    private void insertOrderWithStatus(String status) {
+        String checkoutId = jdbcTemplate.queryForObject(
+            "SELECT id::text FROM order_checkout LIMIT 1", String.class
+        );
+        String orderId = UUID.randomUUID().toString();
+        int pickupCodeNum = (int) (System.nanoTime() % 999999);
+        String pickupCode = String.format("ABC%03d", pickupCodeNum);
         jdbcTemplate.update(
             "INSERT INTO customer_order (id, checkout_id, customer_id, customer_display_name, store_id, store_name, " +
             "status, pickup_code, pickup_slot_start, pickup_slot_end, total_amount, payment_mode, payment_status) " +
-            "VALUES ('" + orderId + "', '" + checkoutId + "', " +
-            "'660e8400-e29b-41d4-a716-446655440001', 'Customer', '860e8400-e29b-41d4-a716-446655440003', 'Store', " +
-            "'" + status + "', 'ABC" + System.nanoTime() % 999 + "', NOW(), NOW() + INTERVAL '1 hour', 5000, 'ON_SITE', 'TO_PAY')"
+            "VALUES ('" + orderId + "'::uuid, '" + checkoutId + "'::uuid, " +
+            "'660e8400-e29b-41d4-a716-446655440001'::uuid, 'Customer', '860e8400-e29b-41d4-a716-446655440003'::uuid, 'Store', " +
+            "'" + status + "', '" + pickupCode + "', NOW(), NOW() + INTERVAL '1 hour', 5000, 'ON_SITE', 'TO_PAY')"
         );
     }
 
@@ -272,21 +277,26 @@ class FlywayMigrationIntegrationTest {
     }
 
     private void setupCheckout() {
+        String checkoutId = UUID.randomUUID().toString();
         jdbcTemplate.update(
             "INSERT INTO order_checkout (id, customer_id, request_hash, total_amount) " +
-            "VALUES ('550e8400-e29b-41d4-a716-446655440000', '660e8400-e29b-41d4-a716-446655440001', 'hash123', 5000)"
+            "VALUES ('" + checkoutId + "'::uuid, '660e8400-e29b-41d4-a716-446655440001'::uuid, 'hash123', 5000)"
         );
     }
 
     private void insertOrderWithPayment(String status, String paymentMode, String paymentStatus) {
-        String checkoutId = jdbcTemplate.queryForObject("SELECT id FROM order_checkout LIMIT 1", String.class);
-        String orderId = "60" + System.nanoTime() % 100000 + "-e29b-41d4-a716-446655440000";
+        String checkoutId = jdbcTemplate.queryForObject(
+            "SELECT id::text FROM order_checkout LIMIT 1", String.class
+        );
+        String orderId = UUID.randomUUID().toString();
+        int pickupCodeNum = (int) (System.nanoTime() % 999999);
+        String pickupCode = String.format("ABC%03d", pickupCodeNum);
         jdbcTemplate.update(
             "INSERT INTO customer_order (id, checkout_id, customer_id, customer_display_name, store_id, store_name, " +
             "status, pickup_code, pickup_slot_start, pickup_slot_end, total_amount, payment_mode, payment_status) " +
-            "VALUES ('" + orderId + "', '" + checkoutId + "', " +
-            "'660e8400-e29b-41d4-a716-446655440001', 'Customer', '860e8400-e29b-41d4-a716-446655440003', 'Store', " +
-            "'" + status + "', 'ABC" + System.nanoTime() % 999 + "', NOW(), NOW() + INTERVAL '30 minutes', 5000, '" + paymentMode + "', '" + paymentStatus + "')"
+            "VALUES ('" + orderId + "'::uuid, '" + checkoutId + "'::uuid, " +
+            "'660e8400-e29b-41d4-a716-446655440001'::uuid, 'Customer', '860e8400-e29b-41d4-a716-446655440003'::uuid, 'Store', " +
+            "'" + status + "', '" + pickupCode + "', NOW(), NOW() + INTERVAL '30 minutes', 5000, '" + paymentMode + "', '" + paymentStatus + "')"
         );
     }
 }
