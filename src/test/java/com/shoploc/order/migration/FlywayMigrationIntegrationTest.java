@@ -77,7 +77,7 @@ class FlywayMigrationIntegrationTest {
             "SELECT id::text FROM order_checkout LIMIT 1", String.class
         );
         String orderId = UUID.randomUUID().toString();
-        int pickupCodeNum = (int) (System.nanoTime() % 999999);
+        int pickupCodeNum = (int) (System.nanoTime() % 1000);
         String pickupCode = String.format("ABC%03d", pickupCodeNum);
         jdbcTemplate.update(
             "INSERT INTO customer_order (id, checkout_id, customer_id, customer_display_name, store_id, store_name, " +
@@ -119,12 +119,12 @@ class FlywayMigrationIntegrationTest {
 
         // End before start rejected
         assertThatThrownBy(() -> {
-            String checkoutId = jdbcTemplate.queryForObject("SELECT id FROM order_checkout LIMIT 1", String.class);
+            String checkoutId = jdbcTemplate.queryForObject("SELECT id::text FROM order_checkout LIMIT 1", String.class);
             jdbcTemplate.update(
                 "INSERT INTO customer_order (id, checkout_id, customer_id, customer_display_name, store_id, store_name, " +
                 "status, pickup_code, pickup_slot_start, pickup_slot_end, total_amount, payment_mode, payment_status) " +
-                "VALUES ('20" + System.nanoTime() % 100000 + "-e29b-41d4-a716-446655440000', '" + checkoutId + "', " +
-                "'660e8400-e29b-41d4-a716-446655440001', 'Customer', '860e8400-e29b-41d4-a716-446655440003', 'Store', " +
+                "VALUES ('" + UUID.randomUUID() + "'::uuid, '" + checkoutId + "'::uuid, " +
+                "'660e8400-e29b-41d4-a716-446655440001'::uuid, 'Customer', '860e8400-e29b-41d4-a716-446655440003'::uuid, 'Store', " +
                 "'CONFIRMED', 'ABC123', NOW() + INTERVAL '1 hour', NOW(), 5000, 'ON_SITE', 'TO_PAY')"
             );
         }).isInstanceOf(DataIntegrityViolationException.class);
@@ -136,12 +136,12 @@ class FlywayMigrationIntegrationTest {
 
         // Zero or negative delay rejected
         assertThatThrownBy(() -> {
-            String checkoutId = jdbcTemplate.queryForObject("SELECT id FROM order_checkout LIMIT 1", String.class);
+            String checkoutId = jdbcTemplate.queryForObject("SELECT id::text FROM order_checkout LIMIT 1", String.class);
             jdbcTemplate.update(
                 "INSERT INTO customer_order (id, checkout_id, customer_id, customer_display_name, store_id, store_name, " +
                 "status, pickup_code, pickup_slot_start, pickup_slot_end, pickup_delay_min, total_amount, payment_mode, payment_status) " +
-                "VALUES ('30" + System.nanoTime() % 100000 + "-e29b-41d4-a716-446655440000', '" + checkoutId + "', " +
-                "'660e8400-e29b-41d4-a716-446655440001', 'Customer', '860e8400-e29b-41d4-a716-446655440003', 'Store', " +
+                "VALUES ('" + UUID.randomUUID() + "'::uuid, '" + checkoutId + "'::uuid, " +
+                "'660e8400-e29b-41d4-a716-446655440001'::uuid, 'Customer', '860e8400-e29b-41d4-a716-446655440003'::uuid, 'Store', " +
                 "'CONFIRMED', 'ABC123', NOW(), NOW() + INTERVAL '30 minutes', 0, 5000, 'ON_SITE', 'TO_PAY')"
             );
         }).isInstanceOf(DataIntegrityViolationException.class);
@@ -153,7 +153,7 @@ class FlywayMigrationIntegrationTest {
         assertThatThrownBy(() ->
             jdbcTemplate.update(
                 "INSERT INTO order_checkout (id, customer_id, request_hash, total_amount) " +
-                "VALUES ('40" + System.nanoTime() % 100000 + "-e29b-41d4-a716-446655440000', '660e8400-e29b-41d4-a716-446655440001', 'hash', -100)"
+                "VALUES ('" + UUID.randomUUID() + "'::uuid, '660e8400-e29b-41d4-a716-446655440001'::uuid, 'hash', -100)"
             )
         ).isInstanceOf(DataIntegrityViolationException.class);
     }
@@ -163,14 +163,14 @@ class FlywayMigrationIntegrationTest {
         setupCheckout();
         insertOrderWithPayment("CONFIRMED", "ON_SITE", "TO_PAY");
 
-        String orderId = jdbcTemplate.queryForObject("SELECT id FROM customer_order LIMIT 1", String.class);
+        String orderId = jdbcTemplate.queryForObject("SELECT id::text FROM customer_order LIMIT 1", String.class);
 
         // Quantity > 0 enforced
         assertThatThrownBy(() ->
             jdbcTemplate.update(
                 "INSERT INTO order_line (id, order_id, article_id, label, unit_price, quantity, line_total) " +
-                "VALUES ('50" + System.nanoTime() % 100000 + "-e29b-41d4-a716-446655440000', '" + orderId + "', " +
-                "'301e8400-e29b-41d4-a716-446655440001', 'Item', 1000, 0, 0)"
+                "VALUES ('" + UUID.randomUUID() + "'::uuid, '" + orderId + "'::uuid, " +
+                "'301e8400-e29b-41d4-a716-446655440001'::uuid, 'Item', 1000, 0, 0)"
             )
         ).isInstanceOf(DataIntegrityViolationException.class);
 
@@ -178,16 +178,16 @@ class FlywayMigrationIntegrationTest {
         assertThatThrownBy(() ->
             jdbcTemplate.update(
                 "INSERT INTO order_line (id, order_id, article_id, label, unit_price, quantity, line_total) " +
-                "VALUES ('50" + System.nanoTime() % 100000 + "-e29b-41d4-a716-446655440000', '" + orderId + "', " +
-                "'301e8400-e29b-41d4-a716-446655440001', 'Item', 1000, 2, 1500)"
+                "VALUES ('" + UUID.randomUUID() + "'::uuid, '" + orderId + "'::uuid, " +
+                "'301e8400-e29b-41d4-a716-446655440001'::uuid, 'Item', 1000, 2, 1500)"
             )
         ).isInstanceOf(DataIntegrityViolationException.class);
 
         // Correct line_total accepted
         jdbcTemplate.update(
             "INSERT INTO order_line (id, order_id, article_id, label, unit_price, quantity, line_total) " +
-            "VALUES ('50" + System.nanoTime() % 100000 + "-e29b-41d4-a716-446655440000', '" + orderId + "', " +
-            "'301e8400-e29b-41d4-a716-446655440001', 'Item', 1000, 2, 2000)"
+            "VALUES ('" + UUID.randomUUID() + "'::uuid, '" + orderId + "'::uuid, " +
+            "'301e8400-e29b-41d4-a716-446655440001'::uuid, 'Item', 1000, 2, 2000)"
         );
 
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM order_line", Integer.class))
@@ -197,19 +197,20 @@ class FlywayMigrationIntegrationTest {
     @Test
     void testCartItemUniqueness() {
         // Same article twice rejected
-        jdbcTemplate.update("INSERT INTO cart (id, customer_id) VALUES ('601e8400-e29b-41d4-a716-446655440000', '660e8400-e29b-41d4-a716-446655440001')");
+        UUID cartId = UUID.randomUUID();
+        jdbcTemplate.update("INSERT INTO cart (id, customer_id) VALUES ('" + cartId + "'::uuid, '660e8400-e29b-41d4-a716-446655440001'::uuid)");
 
         jdbcTemplate.update(
             "INSERT INTO cart_item (id, cart_id, store_id, article_id, quantity) " +
-            "VALUES ('701e8400-e29b-41d4-a716-446655440000', '601e8400-e29b-41d4-a716-446655440000', " +
-            "'860e8400-e29b-41d4-a716-446655440003', '301e8400-e29b-41d4-a716-446655440001', 1)"
+            "VALUES ('" + UUID.randomUUID() + "'::uuid, '" + cartId + "'::uuid, " +
+            "'860e8400-e29b-41d4-a716-446655440003'::uuid, '301e8400-e29b-41d4-a716-446655440001'::uuid, 1)"
         );
 
         assertThatThrownBy(() ->
             jdbcTemplate.update(
                 "INSERT INTO cart_item (id, cart_id, store_id, article_id, quantity) " +
-                "VALUES ('70" + System.nanoTime() % 100000 + "-e29b-41d4-a716-446655440000', '601e8400-e29b-41d4-a716-446655440000', " +
-                "'860e8400-e29b-41d4-a716-446655440003', '301e8400-e29b-41d4-a716-446655440001', 1)"
+                "VALUES ('" + UUID.randomUUID() + "'::uuid, '" + cartId + "'::uuid, " +
+                "'860e8400-e29b-41d4-a716-446655440003'::uuid, '301e8400-e29b-41d4-a716-446655440001'::uuid, 1)"
             )
         ).isInstanceOf(DataIntegrityViolationException.class);
     }
@@ -217,14 +218,15 @@ class FlywayMigrationIntegrationTest {
     @Test
     void testCartCascadeDelete() {
         // Delete cart should delete items
-        jdbcTemplate.update("INSERT INTO cart (id, customer_id) VALUES ('602e8400-e29b-41d4-a716-446655440000', '660e8400-e29b-41d4-a716-446655440002')");
+        UUID cartId = UUID.randomUUID();
+        jdbcTemplate.update("INSERT INTO cart (id, customer_id) VALUES ('" + cartId + "'::uuid, '660e8400-e29b-41d4-a716-446655440002'::uuid)");
         jdbcTemplate.update(
             "INSERT INTO cart_item (id, cart_id, store_id, article_id, quantity) " +
-            "VALUES ('702e8400-e29b-41d4-a716-446655440000', '602e8400-e29b-41d4-a716-446655440000', " +
-            "'860e8400-e29b-41d4-a716-446655440003', '302e8400-e29b-41d4-a716-446655440002', 1)"
+            "VALUES ('" + UUID.randomUUID() + "'::uuid, '" + cartId + "'::uuid, " +
+            "'860e8400-e29b-41d4-a716-446655440003'::uuid, '302e8400-e29b-41d4-a716-446655440002'::uuid, 1)"
         );
 
-        jdbcTemplate.update("DELETE FROM cart WHERE id = '602e8400-e29b-41d4-a716-446655440000'");
+        jdbcTemplate.update("DELETE FROM cart WHERE id = '" + cartId + "'::uuid");
 
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM cart_item", Integer.class))
             .isEqualTo(0);
@@ -234,42 +236,44 @@ class FlywayMigrationIntegrationTest {
     void testOrderNoCascadeDelete() {
         setupCheckout();
         insertOrderWithPayment("CONFIRMED", "ON_SITE", "TO_PAY");
-        String orderId = jdbcTemplate.queryForObject("SELECT id FROM customer_order LIMIT 1", String.class);
+        String orderId = jdbcTemplate.queryForObject("SELECT id::text FROM customer_order LIMIT 1", String.class);
 
         // Add order line
         jdbcTemplate.update(
             "INSERT INTO order_line (id, order_id, article_id, label, unit_price, quantity, line_total) " +
-            "VALUES ('80" + System.nanoTime() % 100000 + "-e29b-41d4-a716-446655440000', '" + orderId + "', " +
-            "'303e8400-e29b-41d4-a716-446655440003', 'Item', 1000, 1, 1000)"
+            "VALUES ('" + UUID.randomUUID() + "'::uuid, '" + orderId + "'::uuid, " +
+            "'303e8400-e29b-41d4-a716-446655440003'::uuid, 'Item', 1000, 1, 1000)"
         );
 
         // Delete order should fail
         assertThatThrownBy(() ->
-            jdbcTemplate.update("DELETE FROM customer_order WHERE id = '" + orderId + "'")
+            jdbcTemplate.update("DELETE FROM customer_order WHERE id = '" + orderId + "'::uuid")
         ).isInstanceOf(DataIntegrityViolationException.class);
     }
 
     @Test
     void testIdempotencyKeyUniqueness() {
         // Same (customer_id, idempotency_key) rejected
+        UUID idempotencyKey = UUID.randomUUID();
+        String id1 = UUID.randomUUID().toString();
         jdbcTemplate.update(
             "INSERT INTO order_checkout (id, customer_id, idempotency_key, request_hash, total_amount) " +
-            "VALUES ('90" + System.nanoTime() % 100000 + "-e29b-41d4-a716-446655440000', '660e8400-e29b-41d4-a716-446655440001', " +
-            "'aaaa-bbbb-cccc', 'hash1', 5000)"
+            "VALUES ('" + id1 + "'::uuid, '660e8400-e29b-41d4-a716-446655440001'::uuid, " +
+            "'" + idempotencyKey + "'::uuid, 'hash1', 5000)"
         );
 
         assertThatThrownBy(() ->
             jdbcTemplate.update(
                 "INSERT INTO order_checkout (id, customer_id, idempotency_key, request_hash, total_amount) " +
-                "VALUES ('90" + System.nanoTime() % 100000 + "-e29b-41d4-a716-446655440000', '660e8400-e29b-41d4-a716-446655440001', " +
-                "'aaaa-bbbb-cccc', 'hash2', 6000)"
+                "VALUES ('" + UUID.randomUUID() + "'::uuid, '660e8400-e29b-41d4-a716-446655440001'::uuid, " +
+                "'" + idempotencyKey + "'::uuid, 'hash2', 6000)"
             )
         ).isInstanceOf(DataIntegrityViolationException.class);
 
         // Multiple NULLs accepted
         jdbcTemplate.update(
             "INSERT INTO order_checkout (id, customer_id, request_hash, total_amount) " +
-            "VALUES ('90" + System.nanoTime() % 100000 + "-e29b-41d4-a716-446655440000', '660e8400-e29b-41d4-a716-446655440001', 'hash3', 7000)"
+            "VALUES ('" + UUID.randomUUID() + "'::uuid, '660e8400-e29b-41d4-a716-446655440001'::uuid, 'hash3', 7000)"
         );
 
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM order_checkout", Integer.class))
@@ -289,7 +293,7 @@ class FlywayMigrationIntegrationTest {
             "SELECT id::text FROM order_checkout LIMIT 1", String.class
         );
         String orderId = UUID.randomUUID().toString();
-        int pickupCodeNum = (int) (System.nanoTime() % 999999);
+        int pickupCodeNum = (int) (System.nanoTime() % 1000);
         String pickupCode = String.format("ABC%03d", pickupCodeNum);
         jdbcTemplate.update(
             "INSERT INTO customer_order (id, checkout_id, customer_id, customer_display_name, store_id, store_name, " +
