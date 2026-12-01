@@ -12,12 +12,15 @@ import com.shoploc.order.testcontainers.TestcontainersConfiguration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.*;
 
 @SpringBootTest
 @Import(TestcontainersConfiguration.class)
 class FlywayMigrationIntegrationTest {
+
+    private static final AtomicInteger PICKUP_SEQ = new AtomicInteger();
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
@@ -77,7 +80,7 @@ class FlywayMigrationIntegrationTest {
             "SELECT id::text FROM order_checkout LIMIT 1", String.class
         );
         String orderId = UUID.randomUUID().toString();
-        int pickupCodeNum = (int) (System.nanoTime() % 1000);
+        int pickupCodeNum = PICKUP_SEQ.incrementAndGet() % 1000;
         String pickupCode = String.format("ABC%03d", pickupCodeNum);
         jdbcTemplate.update(
             "INSERT INTO customer_order (id, checkout_id, customer_id, customer_display_name, store_id, store_name, " +
@@ -282,35 +285,32 @@ class FlywayMigrationIntegrationTest {
 
     @Test
     void testPickupCodePartialUniqueness() {
-        // Pickup code is unique only for active statuses
+        // Pickup code is unique only for active statuses (CONFIRMED, PREPARING, READY)
         setupCheckout();
         String storeId = "860e8400-e29b-41d4-a716-446655440003";
-        String pickupCode = "ABC123";
+        String pickupCode = "REUSE1";
 
-        // Insert order in CONFIRMED state
-        insertOrderWithPickupCode("CONFIRMED", storeId, pickupCode);
+        // Insert first order in CONFIRMED state
+        String firstOrderId = insertOrderWithCustomPickupCode("CONFIRMED", storeId, pickupCode);
 
-        // Cannot insert same pickup_code while order is CONFIRMED
+        // Cannot insert second order with same code while first is CONFIRMED
         assertThatThrownBy(() ->
-            insertOrderWithPickupCode("CONFIRMED", storeId, pickupCode)
+            insertOrderWithCustomPickupCode("CONFIRMED", storeId, pickupCode)
         ).isInstanceOf(DataIntegrityViolationException.class);
 
-        // Can insert same pickup_code after order moves to terminal state
-        String collectedOrderId = UUID.randomUUID().toString();
-        String checkoutId = jdbcTemplate.queryForObject(
-            "SELECT id::text FROM order_checkout LIMIT 1", String.class
-        );
-        jdbcTemplate.update(
-            "INSERT INTO customer_order (id, checkout_id, customer_id, customer_display_name, store_id, store_name, " +
-            "status, pickup_code, pickup_slot_start, pickup_slot_end, total_amount, payment_mode, payment_status) " +
-            "VALUES ('" + collectedOrderId + "'::uuid, '" + checkoutId + "'::uuid, " +
-            "'660e8400-e29b-41d4-a716-446655440001'::uuid, 'Customer', '" + storeId + "'::uuid, 'Store', " +
-            "'COLLECTED', '" + pickupCode + "', NOW(), NOW() + INTERVAL '30 minutes', 5000, 'ON_SITE', 'PAID')"
-        );
+        // Move first order to terminal state (COLLECTED)
+        jdbcTemplate.update("UPDATE customer_order SET status = 'COLLECTED' WHERE id = '" + firstOrderId + "'::uuid");
 
-        // Verify both orders exist
+        // Now CAN insert new order with same code (old one is terminal)
+        String secondOrderId = insertOrderWithCustomPickupCode("CONFIRMED", storeId, pickupCode);
+
+        // Can insert same code in different store
+        String otherStoreId = "970e8400-e29b-41d4-a716-446655440004";
+        String thirdOrderId = insertOrderWithCustomPickupCode("CONFIRMED", otherStoreId, pickupCode);
+
+        // Verify all three orders exist
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM customer_order", Integer.class))
-            .isEqualTo(2);
+            .isEqualTo(3);
     }
 
     @Test
@@ -372,6 +372,73 @@ class FlywayMigrationIntegrationTest {
         ).isInstanceOf(DataIntegrityViolationException.class);
     }
 
+    @Test
+    void testOldFrenchEnumValuesRejected() {
+        // Old French values must be rejected (migration should use English only)
+        setupCheckout();
+
+        // Old status values in French (CONFIRMEE, PREP, PRETE, RETIREE, ANNULEE, EXPIREE)
+        assertThatThrownBy(() ->
+            insertOrderWithCustomPickupCode("CONFIRMEE", "860e8400-e29b-41d4-a716-446655440003", "OLD1")
+        ).isInstanceOf(DataIntegrityViolationException.class);
+
+        // Old payment_mode in French (SUR_PLACE, EN_LIGNE, PORTEFEUILLE)
+        assertThatThrownBy(() -> {
+            setupCheckout();
+            String checkoutId = jdbcTemplate.queryForObject(
+                "SELECT id::text FROM order_checkout LIMIT 1", String.class
+            );
+            jdbcTemplate.update(
+                "INSERT INTO customer_order (id, checkout_id, customer_id, customer_display_name, store_id, store_name, " +
+                "status, pickup_code, pickup_slot_start, pickup_slot_end, total_amount, payment_mode, payment_status) " +
+                "VALUES ('" + UUID.randomUUID() + "'::uuid, '" + checkoutId + "'::uuid, " +
+                "'660e8400-e29b-41d4-a716-446655440001'::uuid, 'Customer', '860e8400-e29b-41d4-a716-446655440003'::uuid, 'Store', " +
+                "'CONFIRMED', 'TST1', NOW(), NOW() + INTERVAL '30 minutes', 5000, 'SUR_PLACE', 'TO_PAY')"
+            );
+        }).isInstanceOf(DataIntegrityViolationException.class);
+
+        // Old payment_status in French (A_PAYER, EN_COURS, PAYE, REMBOURSER, REMBOURSE)
+        assertThatThrownBy(() -> {
+            setupCheckout();
+            String checkoutId = jdbcTemplate.queryForObject(
+                "SELECT id::text FROM order_checkout LIMIT 1", String.class
+            );
+            jdbcTemplate.update(
+                "INSERT INTO customer_order (id, checkout_id, customer_id, customer_display_name, store_id, store_name, " +
+                "status, pickup_code, pickup_slot_start, pickup_slot_end, total_amount, payment_mode, payment_status) " +
+                "VALUES ('" + UUID.randomUUID() + "'::uuid, '" + checkoutId + "'::uuid, " +
+                "'660e8400-e29b-41d4-a716-446655440001'::uuid, 'Customer', '860e8400-e29b-41d4-a716-446655440003'::uuid, 'Store', " +
+                "'CONFIRMED', 'TST2', NOW(), NOW() + INTERVAL '30 minutes', 5000, 'ON_SITE', 'A_PAYER')"
+            );
+        }).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void testNoForeignKeysToOtherServices() {
+        // Verify that order-service has NO foreign keys to user-service, store-service, etc.
+        // All external service references use UUID without constraints
+        setupCheckout();
+
+        // Can insert order with non-existent customer_id (UUID)
+        String checkoutId = jdbcTemplate.queryForObject(
+            "SELECT id::text FROM order_checkout LIMIT 1", String.class
+        );
+        String fakeCustomerId = UUID.randomUUID().toString();
+        String fakeStoreId = UUID.randomUUID().toString();
+
+        jdbcTemplate.update(
+            "INSERT INTO customer_order (id, checkout_id, customer_id, customer_display_name, store_id, store_name, " +
+            "status, pickup_code, pickup_slot_start, pickup_slot_end, total_amount, payment_mode, payment_status) " +
+            "VALUES ('" + UUID.randomUUID() + "'::uuid, '" + checkoutId + "'::uuid, " +
+            "'" + fakeCustomerId + "'::uuid, 'Unknown', '" + fakeStoreId + "'::uuid, 'Unknown Store', " +
+            "'CONFIRMED', 'FK01', NOW(), NOW() + INTERVAL '30 minutes', 5000, 'ON_SITE', 'TO_PAY')"
+        );
+
+        // If FK constraint existed, this would fail - but it shouldn't
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM customer_order", Integer.class))
+            .isGreaterThanOrEqualTo(1);
+    }
+
     private void setupCheckout() {
         String checkoutId = UUID.randomUUID().toString();
         jdbcTemplate.update(
@@ -380,7 +447,7 @@ class FlywayMigrationIntegrationTest {
         );
     }
 
-    private void insertOrderWithPickupCode(String status, String storeId, String pickupCode) {
+    private String insertOrderWithCustomPickupCode(String status, String storeId, String pickupCode) {
         String checkoutId = jdbcTemplate.queryForObject(
             "SELECT id::text FROM order_checkout LIMIT 1", String.class
         );
@@ -392,6 +459,7 @@ class FlywayMigrationIntegrationTest {
             "'660e8400-e29b-41d4-a716-446655440001'::uuid, 'Customer', '" + storeId + "'::uuid, 'Store', " +
             "'" + status + "', '" + pickupCode + "', NOW(), NOW() + INTERVAL '30 minutes', 5000, 'ON_SITE', 'TO_PAY')"
         );
+        return orderId;
     }
 
     private void insertOrderWithPayment(String status, String paymentMode, String paymentStatus) {
@@ -399,7 +467,7 @@ class FlywayMigrationIntegrationTest {
             "SELECT id::text FROM order_checkout LIMIT 1", String.class
         );
         String orderId = UUID.randomUUID().toString();
-        int pickupCodeNum = (int) (System.nanoTime() % 1000);
+        int pickupCodeNum = PICKUP_SEQ.incrementAndGet() % 1000;
         String pickupCode = String.format("ABC%03d", pickupCodeNum);
         jdbcTemplate.update(
             "INSERT INTO customer_order (id, checkout_id, customer_id, customer_display_name, store_id, store_name, " +
