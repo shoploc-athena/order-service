@@ -280,11 +280,117 @@ class FlywayMigrationIntegrationTest {
             .isGreaterThanOrEqualTo(2);
     }
 
+    @Test
+    void testPickupCodePartialUniqueness() {
+        // Pickup code is unique only for active statuses
+        setupCheckout();
+        String storeId = "860e8400-e29b-41d4-a716-446655440003";
+        String pickupCode = "ABC123";
+
+        // Insert order in CONFIRMED state
+        insertOrderWithPickupCode("CONFIRMED", storeId, pickupCode);
+
+        // Cannot insert same pickup_code while order is CONFIRMED
+        assertThatThrownBy(() ->
+            insertOrderWithPickupCode("CONFIRMED", storeId, pickupCode)
+        ).isInstanceOf(DataIntegrityViolationException.class);
+
+        // Can insert same pickup_code after order moves to terminal state
+        String collectedOrderId = UUID.randomUUID().toString();
+        String checkoutId = jdbcTemplate.queryForObject(
+            "SELECT id::text FROM order_checkout LIMIT 1", String.class
+        );
+        jdbcTemplate.update(
+            "INSERT INTO customer_order (id, checkout_id, customer_id, customer_display_name, store_id, store_name, " +
+            "status, pickup_code, pickup_slot_start, pickup_slot_end, total_amount, payment_mode, payment_status) " +
+            "VALUES ('" + collectedOrderId + "'::uuid, '" + checkoutId + "'::uuid, " +
+            "'660e8400-e29b-41d4-a716-446655440001'::uuid, 'Customer', '" + storeId + "'::uuid, 'Store', " +
+            "'COLLECTED', '" + pickupCode + "', NOW(), NOW() + INTERVAL '30 minutes', 5000, 'ON_SITE', 'PAID')"
+        );
+
+        // Verify both orders exist
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM customer_order", Integer.class))
+            .isEqualTo(2);
+    }
+
+    @Test
+    void testSingleCartPerCustomer() {
+        // One cart per customer enforced
+        UUID customerId = UUID.randomUUID();
+        UUID cartId1 = UUID.randomUUID();
+        UUID cartId2 = UUID.randomUUID();
+
+        jdbcTemplate.update("INSERT INTO cart (id, customer_id) VALUES ('" + cartId1 + "'::uuid, '" + customerId + "'::uuid)");
+
+        // Cannot insert second cart for same customer
+        assertThatThrownBy(() ->
+            jdbcTemplate.update("INSERT INTO cart (id, customer_id) VALUES ('" + cartId2 + "'::uuid, '" + customerId + "'::uuid)")
+        ).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void testCartItemQuantityMustBePositive() {
+        // Quantity 0 rejected
+        UUID cartId = UUID.randomUUID();
+        jdbcTemplate.update("INSERT INTO cart (id, customer_id) VALUES ('" + cartId + "'::uuid, '660e8400-e29b-41d4-a716-446655440001'::uuid)");
+
+        assertThatThrownBy(() ->
+            jdbcTemplate.update(
+                "INSERT INTO cart_item (id, cart_id, store_id, article_id, quantity) " +
+                "VALUES ('" + UUID.randomUUID() + "'::uuid, '" + cartId + "'::uuid, " +
+                "'860e8400-e29b-41d4-a716-446655440003'::uuid, '301e8400-e29b-41d4-a716-446655440001'::uuid, 0)"
+            )
+        ).isInstanceOf(DataIntegrityViolationException.class);
+
+        // Negative quantity rejected
+        assertThatThrownBy(() ->
+            jdbcTemplate.update(
+                "INSERT INTO cart_item (id, cart_id, store_id, article_id, quantity) " +
+                "VALUES ('" + UUID.randomUUID() + "'::uuid, '" + cartId + "'::uuid, " +
+                "'860e8400-e29b-41d4-a716-446655440003'::uuid, '301e8400-e29b-41d4-a716-446655440001'::uuid, -1)"
+            )
+        ).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void testOrderWithHistoryCannotBeDeleted() {
+        // Order with status history entries cannot be deleted (no cascade)
+        setupCheckout();
+        insertOrderWithPayment("CONFIRMED", "ON_SITE", "TO_PAY");
+        String orderId = jdbcTemplate.queryForObject("SELECT id::text FROM customer_order LIMIT 1", String.class);
+
+        // Add status history entry
+        jdbcTemplate.update(
+            "INSERT INTO order_status_history (id, order_id, from_status, to_status, actor_id, actor_role, changed_at) " +
+            "VALUES ('" + UUID.randomUUID() + "'::uuid, '" + orderId + "'::uuid, " +
+            "NULL, 'CONFIRMED', '660e8400-e29b-41d4-a716-446655440001'::uuid, 'CUSTOMER', NOW())"
+        );
+
+        // Delete order should fail (no cascade delete on status_history)
+        assertThatThrownBy(() ->
+            jdbcTemplate.update("DELETE FROM customer_order WHERE id = '" + orderId + "'::uuid")
+        ).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
     private void setupCheckout() {
         String checkoutId = UUID.randomUUID().toString();
         jdbcTemplate.update(
             "INSERT INTO order_checkout (id, customer_id, request_hash, total_amount) " +
             "VALUES ('" + checkoutId + "'::uuid, '660e8400-e29b-41d4-a716-446655440001'::uuid, 'hash123', 5000)"
+        );
+    }
+
+    private void insertOrderWithPickupCode(String status, String storeId, String pickupCode) {
+        String checkoutId = jdbcTemplate.queryForObject(
+            "SELECT id::text FROM order_checkout LIMIT 1", String.class
+        );
+        String orderId = UUID.randomUUID().toString();
+        jdbcTemplate.update(
+            "INSERT INTO customer_order (id, checkout_id, customer_id, customer_display_name, store_id, store_name, " +
+            "status, pickup_code, pickup_slot_start, pickup_slot_end, total_amount, payment_mode, payment_status) " +
+            "VALUES ('" + orderId + "'::uuid, '" + checkoutId + "'::uuid, " +
+            "'660e8400-e29b-41d4-a716-446655440001'::uuid, 'Customer', '" + storeId + "'::uuid, 'Store', " +
+            "'" + status + "', '" + pickupCode + "', NOW(), NOW() + INTERVAL '30 minutes', 5000, 'ON_SITE', 'TO_PAY')"
         );
     }
 
