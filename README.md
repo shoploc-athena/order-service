@@ -4,7 +4,7 @@ Orders and payments service of the ShopLoc platform.
 
 ## Status
 
-Skeleton only: the Spring Boot project builds and exposes the Actuator health endpoint. Business features will be added in later iterations.
+Core database schema implemented via Flyway migration with comprehensive test coverage (18 tests). Integration with Spring Boot REST API in progress.
 
 ## Tech stack
 
@@ -16,7 +16,7 @@ Skeleton only: the Spring Boot project builds and exposes the Actuator health en
 
 ## Database Schema
 
-The order-service uses Flyway migrations to manage the database schema. See [data model documentation](../shoploc-infra/docs/data-model.md) for complete schema design.
+The order-service uses Flyway migrations to manage the database schema. See the ShopLoc data model documentation in the `shoploc-infra` repository for complete schema design.
 
 **Core tables** (Flyway migration `V1__create_order_tables.sql`):
 - `cart`: Customer shopping baskets (1 per customer)
@@ -27,10 +27,10 @@ The order-service uses Flyway migrations to manage the database schema. See [dat
 - `order_status_history`: Audit trail of all state changes (no cascade delete)
 
 **Key features**:
-- Multi-city data isolation (city column on all tables)
-- State machine enforcement via CHECK constraints (CONFIRMED → PREPARING → READY → COLLECTED)
+- Multi-city support via store_id references (application-enforced isolation)
+- Order status enum validation (CONFIRMED, PREPARING, READY, COLLECTED, CANCELLED, EXPIRED)
 - Payment tracking (modes: ON_SITE, ONLINE, WALLET; statuses: TO_PAY, IN_PROGRESS, PAID, FAILED, REFUND_DUE, REFUNDED)
-- Idempotency support (prevents duplicate orders)
+- Idempotency support via unique (customer_id, idempotency_key) constraint
 - Loose coupling (no foreign keys to user-service or store-service)
 
 ## Prerequisites
