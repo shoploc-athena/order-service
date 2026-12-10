@@ -4,12 +4,14 @@ Orders and payments service of the ShopLoc platform.
 
 ## Status
 
-Core database schema implemented via Flyway migration with comprehensive test coverage (18 tests). Integration with Spring Boot REST API in progress.
+- Database schema (Flyway, GLOP-89).
+- Order creation from the cart: `POST /api/orders` (GLOP-98).
 
 ## Tech stack
 
 - Java 21
-- Spring Boot (Web, Actuator)
+- Spring Boot (Web, Actuator, Security with JWT, Validation, Data JPA)
+- springdoc-openapi (contract at `/v3/api-docs`, Swagger UI at `/swagger-ui.html`)
 - Maven (wrapper included)
 - PostgreSQL 16 (for database)
 - Flyway (database migrations)
@@ -27,16 +29,72 @@ The order-service uses Flyway migrations to manage the database schema. See the 
 - `order_status_history`: Audit trail of all state changes (no cascade delete)
 
 **Key features**:
-- Multi-city support via store_id references (application-enforced isolation)
+- Multi-city isolation: one instance and one database per city; the JWT `city` claim must match `CITY`
 - Order status enum validation (CONFIRMED, PREPARING, READY, COLLECTED, CANCELLED, EXPIRED)
 - Payment tracking (modes: ON_SITE, ONLINE, WALLET; statuses: TO_PAY, IN_PROGRESS, PAID, FAILED, REFUND_DUE, REFUNDED)
 - Idempotency support via unique (customer_id, idempotency_key) constraint
 - Loose coupling (no foreign keys to user-service or store-service)
 
+## Architecture (hexagonal)
+
+The code follows the ports and adapters architecture. Dependencies always point inwards, which
+`HexagonalArchitectureTest` (ArchUnit) checks on every build.
+
+```text
+com.shoploc.order
+├── domain                    business objects and rules: pure Java, no Spring, no JPA
+│   └── exception             business rejections (empty cart, invalid slot...)
+├── application
+│   ├── port.in               what the service offers (CreateOrderUseCase)
+│   ├── port.out              what the service needs (CartPort, CatalogPort, StockReservationPort,
+│   │                         OrderRepository, TransactionPort)
+│   └── service               the use cases (plain Java, wired in infrastructure.config)
+└── infrastructure
+    ├── adapter.in.web        REST controller, request/response JSON, ProblemDetail errors
+    ├── adapter.out.persistence  JPA entities and adapters on the Flyway tables
+    ├── adapter.out.storeservice HTTP client to store-service (stores, prices, stock reservation)
+    └── config                Spring wiring, security, OpenAPI, settings
+```
+
+## Create an order
+
+`POST /api/orders` (role `CUSTOMER`) turns the cart of the authenticated customer into one order per store.
+The customer is the `sub` of the token; prices and totals are read from store-service, never from the request.
+
+```json
+{
+  "slots": [
+    { "storeId": "…", "pickupSlotStart": "2026-12-18T10:00:00Z", "pickupSlotEnd": "2026-12-18T10:30:00Z" }
+  ],
+  "paymentMode": "ON_SITE"
+}
+```
+
+Errors are `application/problem+json` with a `code`: 400 (`VALIDATION_ERROR`, `INVALID_BODY`, `EMPTY_CART`,
+`INVALID_PICKUP_SLOT`), 401, 403, 404 (`STORE_NOT_FOUND`), 409 (`ARTICLES_UNAVAILABLE`, `INSUFFICIENT_STOCK`,
+with `articleIds`), 422 (`PAYMENT_MODE_NOT_ALLOWED`), 503 (`STORE_SERVICE_UNAVAILABLE`).
+
+## Configuration
+
+All values come from environment variables. Never commit real values.
+
+| Variable | Required | Default | Purpose |
+|---|---|---|---|
+| `CITY` | yes | – | City of this instance (`lille`, `paris`); tokens of another city are refused |
+| `JWT_SECRET` | yes | – | Secret shared with user-service and store-service (at least 32 bytes) |
+| `DB_URL`, `DB_USER`, `DB_PASSWORD` | no | local PostgreSQL | Database of the city |
+| `STORE_SERVICE_URL` | no | `http://localhost:8080` | store-service of the same city |
+| `ORDERS_MIN_LEAD_MINUTES` | no | `30` | Shortest delay between now and the start of a pickup slot |
+| `PAYMENTS_ONLINE_ENABLED` | no | `false` | ONLINE payment is refused (422) while false |
+
+The service refuses to start if `CITY` or `JWT_SECRET` is missing. The tests use the fake values of
+`src/test/resources/application-test.properties`.
+
 ## Prerequisites
 
 - JDK 21
 - Git
+- Docker (the integration tests start PostgreSQL with Testcontainers)
 
 ## Build and test
 
@@ -47,7 +105,7 @@ The order-service uses Flyway migrations to manage the database schema. See the 
 ## Run locally
 
 ```bash
-./mvnw spring-boot:run
+CITY=lille JWT_SECRET=<the shared secret> ./mvnw spring-boot:run
 ```
 
 The service listens on port 8080 by default. Check that it is up:
