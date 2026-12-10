@@ -1,0 +1,95 @@
+package com.shoploc.order.infrastructure.adapter.in.web;
+
+import static com.shoploc.order.support.TestTokens.bearer;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import com.shoploc.order.application.port.out.CatalogPort;
+import com.shoploc.order.application.port.out.StockReservationPort;
+import com.shoploc.order.domain.Article;
+import com.shoploc.order.domain.Store;
+import com.shoploc.order.testcontainers.TestcontainersConfiguration;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+
+/**
+ * The same service started as the Paris instance. With CreateOrderApiIntegrationTest (Lille instance),
+ * it shows that each city only serves its own customers: a Lille token can never create or reach
+ * an order on the Paris instance, and the other way round.
+ */
+@SpringBootTest(properties = "shoploc.city=paris")
+@AutoConfigureMockMvc
+@Import(TestcontainersConfiguration.class)
+@ActiveProfiles("test")
+class ParisInstanceIntegrationTest {
+
+    private static final Store PARIS_BAKERY = new Store(UUID.randomUUID(), "Boulangerie de Paris");
+    private static final Article BAGUETTE = new Article(UUID.randomUUID(), "Baguette", 130, true);
+
+    @Autowired
+    private MockMvc mvc;
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    @MockitoBean
+    private CatalogPort catalog;
+
+    @MockitoBean
+    private StockReservationPort stockReservation;
+
+    private UUID customerId;
+
+    @BeforeEach
+    void setUp() {
+        jdbc.execute("TRUNCATE TABLE order_status_history, order_line, customer_order, order_checkout, cart_item, cart CASCADE");
+        customerId = UUID.randomUUID();
+        UUID cartId = UUID.randomUUID();
+        jdbc.update("INSERT INTO cart (id, customer_id) VALUES (?, ?)", cartId, customerId);
+        jdbc.update("INSERT INTO cart_item (id, cart_id, store_id, article_id, quantity) VALUES (?, ?, ?, ?, 1)",
+                UUID.randomUUID(), cartId, PARIS_BAKERY.id(), BAGUETTE.id());
+        when(catalog.findActiveStore(PARIS_BAKERY.id())).thenReturn(Optional.of(PARIS_BAKERY));
+        when(catalog.findPublishedArticles(PARIS_BAKERY.id())).thenReturn(List.of(BAGUETTE));
+    }
+
+    private static String body() {
+        Instant start = Instant.now().plus(1, ChronoUnit.HOURS).truncatedTo(ChronoUnit.SECONDS);
+        return """
+                {"slots":[{"storeId":"%s","pickupSlotStart":"%s","pickupSlotEnd":"%s"}],"paymentMode":"ON_SITE"}"""
+                .formatted(PARIS_BAKERY.id(), start, start.plus(30, ChronoUnit.MINUTES));
+    }
+
+    @Test
+    void aParisCustomerCanOrderOnTheParisInstance() throws Exception {
+        mvc.perform(post("/api/orders").contentType(MediaType.APPLICATION_JSON).content(body())
+                        .header("Authorization", bearer(customerId, "paris", "CUSTOMER")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.orders[0].storeName").value("Boulangerie de Paris"));
+    }
+
+    @Test
+    void aLilleTokenIsRefusedByTheParisInstance() throws Exception {
+        mvc.perform(post("/api/orders").contentType(MediaType.APPLICATION_JSON).content(body())
+                        .header("Authorization", bearer(customerId, "lille", "CUSTOMER")))
+                .andExpect(status().isUnauthorized());
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM customer_order", Integer.class)).isZero();
+    }
+}
