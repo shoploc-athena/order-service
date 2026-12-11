@@ -13,6 +13,7 @@ Core database schema implemented via Flyway migration with comprehensive test co
 - Maven (wrapper included)
 - PostgreSQL 16 (for database)
 - Flyway (database migrations)
+- Testcontainers (a throwaway PostgreSQL for the tests)
 
 ## Database Schema
 
@@ -37,12 +38,19 @@ The order-service uses Flyway migrations to manage the database schema. See the 
 
 - JDK 21
 - Git
+- Docker (to run the tests)
 
-## Build and test
+## Running the tests
+
+The tests run against a real, throwaway PostgreSQL (same engine as in production, `postgres:16-alpine`), started automatically with Testcontainers. No database from `docker-compose` is needed, and no in-memory database is used.
+
+**Docker must be running** before you start the tests.
 
 ```bash
 ./mvnw -B verify
 ```
+
+The PostgreSQL container is started once per test run and shared by all the tests. The Flyway migrations are applied to it, so the tests check the real schema and constraints. The first run downloads the PostgreSQL image and may take a minute or two.
 
 ## Run locally
 
