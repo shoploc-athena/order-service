@@ -40,6 +40,19 @@ The order-service uses Flyway migrations to manage the database schema. See the 
 - Git
 - Docker (to run the tests)
 
+## Line endings (Windows)
+
+The `.gitattributes` file fixes the line endings: `mvnw` always uses LF and `*.cmd` files always use CRLF. Without it, Git on Windows (`core.autocrlf=true`) reports `mvnw.cmd` as modified right after the clone, although its content is the same.
+
+If `git status` shows `mvnw.cmd` as modified after you pull a branch that contains `.gitattributes`, run:
+
+```bash
+git add --renormalize .
+git status
+```
+
+Then check that only the files you changed appear. Do not commit `mvnw.cmd` unless you really changed it.
+
 ## Running the tests
 
 The tests run against a real, throwaway PostgreSQL (same engine as in production, `postgres:16-alpine`), started automatically with Testcontainers. No database from `docker-compose` is needed, and no in-memory database is used.
