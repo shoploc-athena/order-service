@@ -57,8 +57,8 @@ class CreateOrderApiIntegrationTest {
 
     private static final Store BAKERY = new Store(UUID.randomUUID(), "Bakery");
     private static final Store BUTCHER = new Store(UUID.randomUUID(), "Butcher");
-    private static final Article BREAD = new Article(UUID.randomUUID(), "Bread", 250, true);
-    private static final Article STEAK = new Article(UUID.randomUUID(), "Steak", 1200, true);
+    private static final Article BREAD = new Article(UUID.randomUUID(), "Bread", 250, true, true);
+    private static final Article STEAK = new Article(UUID.randomUUID(), "Steak", 1200, true, true);
 
     @Autowired
     private MockMvc mvc;

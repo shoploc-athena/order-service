@@ -6,6 +6,7 @@ Orders and payments service of the ShopLoc platform.
 
 - Database schema (Flyway, GLOP-89).
 - Order creation from the cart: `POST /api/orders` (GLOP-98).
+- Cart management: `GET /api/cart`, `POST /api/cart/items`, `PUT` and `DELETE /api/cart/items/{articleId}` (GLOP-174).
 
 ## Tech stack
 
@@ -72,7 +73,35 @@ The customer is the `sub` of the token; prices and totals are read from store-se
 
 Errors are `application/problem+json` with a `code`: 400 (`VALIDATION_ERROR`, `INVALID_BODY`, `EMPTY_CART`,
 `INVALID_PICKUP_SLOT`), 401, 403, 404 (`STORE_NOT_FOUND`), 409 (`ARTICLES_UNAVAILABLE`, `INSUFFICIENT_STOCK`,
-with `articleIds`), 422 (`PAYMENT_MODE_NOT_ALLOWED`), 503 (`STORE_SERVICE_UNAVAILABLE`).
+with `articleIds`; `CART_MODIFIED` when the cart changed during the order), 422 (`PAYMENT_MODE_NOT_ALLOWED`),
+503 (`STORE_SERVICE_UNAVAILABLE`).
+
+## Cart
+
+The cart belongs to the customer of the token (role `CUSTOMER`). Every call returns the whole cart, with the
+current names and prices read from store-service (`totalCents` only counts the `available` lines).
+
+| Method and path | Body | Effect |
+|---|---|---|
+| `GET /api/cart` | | Read the cart (empty if nothing was added) |
+| `POST /api/cart/items` | `{"storeId":"…","articleId":"…","quantity":1}` | Add an article (quantities are summed) |
+| `PUT /api/cart/items/{articleId}` | `{"quantity":2}` | Change the quantity |
+| `DELETE /api/cart/items/{articleId}` | | Remove the article (no error if it is not there) |
+
+Rules: one store per cart for the MVP, quantity from 1 to 99, the article must be published in the given store
+and in stock. The price is never sent by the client.
+
+Errors: 400 (`VALIDATION_ERROR`, `INVALID_BODY`, `INVALID_PARAMETER`, `INVALID_QUANTITY`), 401, 403,
+404 (`CART_ITEM_NOT_FOUND`), 409 (`CART_STORE_CONFLICT` with `cartStoreId`, `ARTICLES_UNAVAILABLE`,
+`INSUFFICIENT_STOCK`, `CART_MODIFIED`), 503 (`STORE_SERVICE_UNAVAILABLE`).
+
+Concurrency: the cart has a version (optimistic locking). A change based on an old version is refused with
+`409 CART_MODIFIED`; the client reads the cart again and retries. The order creation empties the cart only
+if it is still the ordered version, so an article added during the order is never lost.
+
+Known limits: the exact stock is only checked when the order reserves it; when `CART_MODIFIED` happens
+after the reservation, the reserved stock is released by GLOP-99 (same as the other failures after reservation).
+Out of scope for the MVP: multi-store cart, cart merge, cart expiry.
 
 ## Configuration
 

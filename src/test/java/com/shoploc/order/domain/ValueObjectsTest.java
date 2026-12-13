@@ -19,9 +19,9 @@ class ValueObjectsTest {
         assertThatThrownBy(() -> new Customer(ID, null)).isInstanceOf(NullPointerException.class);
         assertThatThrownBy(() -> new Store(null, "Bakery")).isInstanceOf(NullPointerException.class);
         assertThatThrownBy(() -> new Store(ID, null)).isInstanceOf(NullPointerException.class);
-        assertThatThrownBy(() -> new Article(null, "Bread", 1, true)).isInstanceOf(NullPointerException.class);
-        assertThatThrownBy(() -> new Article(ID, null, 1, true)).isInstanceOf(NullPointerException.class);
-        assertThatThrownBy(() -> new Article(ID, "Bread", -1, true)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new Article(null, "Bread", 1, true, true)).isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> new Article(ID, null, 1, true, true)).isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> new Article(ID, "Bread", -1, true, true)).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

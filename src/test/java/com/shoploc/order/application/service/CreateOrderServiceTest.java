@@ -57,9 +57,9 @@ class CreateOrderServiceTest {
 
     private static final Store BAKERY = new Store(UUID.randomUUID(), "Bakery");
     private static final Store BUTCHER = new Store(UUID.randomUUID(), "Butcher");
-    private static final Article BREAD = new Article(UUID.randomUUID(), "Bread", 250, true);
-    private static final Article WRAPPING = new Article(UUID.randomUUID(), "Gift wrapping", 100, false);
-    private static final Article STEAK = new Article(UUID.randomUUID(), "Steak", 1200, true);
+    private static final Article BREAD = new Article(UUID.randomUUID(), "Bread", 250, true, true);
+    private static final Article WRAPPING = new Article(UUID.randomUUID(), "Gift wrapping", 100, false, true);
+    private static final Article STEAK = new Article(UUID.randomUUID(), "Steak", 1200, true, true);
 
     private final CartPort carts = mock(CartPort.class);
     private final CatalogPort catalog = mock(CatalogPort.class);
@@ -84,8 +84,12 @@ class CreateOrderServiceTest {
         when(catalog.findPublishedArticles(BUTCHER.id())).thenReturn(List.of(STEAK));
     }
 
+    /** The cart returned by the storage; its version must be the one used to empty it. */
+    private Cart cart;
+
     private void cartContains(CartItem... items) {
-        when(carts.findByCustomerId(CUSTOMER.id())).thenReturn(Optional.of(new Cart(CUSTOMER.id(), List.of(items))));
+        cart = new Cart(CUSTOMER.id(), List.of(items), 3);
+        when(carts.findByCustomerId(CUSTOMER.id())).thenReturn(Optional.of(cart));
     }
 
     private static CartItem item(Store store, Article article, int quantity) {
@@ -165,7 +169,7 @@ class CreateOrderServiceTest {
             inOrder.verify(stockReservation).reserve(checkout.orders().get(0));
             inOrder.verify(stockReservation).reserve(checkout.orders().get(1));
             inOrder.verify(orders).save(checkout);
-            inOrder.verify(carts).clear(CUSTOMER.id());
+            inOrder.verify(carts).clear(cart);
         }
 
         @Test
@@ -314,8 +318,8 @@ class CreateOrderServiceTest {
 
         @Test
         void listsEveryUnpublishedArticleOfEveryStore() {
-            Article unpublishedCake = new Article(UUID.randomUUID(), "Cake", 900, true);
-            Article unpublishedHam = new Article(UUID.randomUUID(), "Ham", 500, true);
+            Article unpublishedCake = new Article(UUID.randomUUID(), "Cake", 900, true, true);
+            Article unpublishedHam = new Article(UUID.randomUUID(), "Ham", 500, true, true);
             cartContains(item(BAKERY, BREAD, 1), item(BAKERY, unpublishedCake, 1), item(BUTCHER, unpublishedHam, 1));
             CreateOrderCommand command = onSite(slotFor(BAKERY), slotFor(BUTCHER));
 
@@ -386,7 +390,7 @@ class CreateOrderServiceTest {
             assertNothingSaved();
             work.getValue().run();
             verify(orders).save(any());
-            verify(carts).clear(CUSTOMER.id());
+            verify(carts).clear(cart);
         }
     }
 

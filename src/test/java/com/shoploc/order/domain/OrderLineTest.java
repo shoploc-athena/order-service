@@ -12,7 +12,7 @@ class OrderLineTest {
 
     @Test
     void copiesNamePriceAndStockFlagFromTheArticle() {
-        Article article = new Article(ARTICLE_ID, "Croissant", 120, true);
+        Article article = new Article(ARTICLE_ID, "Croissant", 120, true, true);
 
         OrderLine line = OrderLine.of(article, 3);
 
@@ -26,7 +26,7 @@ class OrderLineTest {
 
     @Test
     void aServiceIsNotStockManaged() {
-        OrderLine line = OrderLine.of(new Article(ARTICLE_ID, "Gift wrapping", 0, false), 1);
+        OrderLine line = OrderLine.of(new Article(ARTICLE_ID, "Gift wrapping", 0, false, true), 1);
 
         assertThat(line.stockManaged()).isFalse();
         assertThat(line.lineTotalCents()).isZero();

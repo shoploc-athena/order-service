@@ -23,9 +23,12 @@ final class StoreServiceJson {
     record ProductPage(List<ProductBody> content) {
     }
 
-    /** @param type PRODUCT (has a stock) or SERVICE (no stock) */
+    /**
+     * @param type    PRODUCT (has a stock) or SERVICE (no stock)
+     * @param inStock always true for a service; for a product, true while some stock is available
+     */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record ProductBody(UUID id, String name, Long priceCents, String type) {
+    record ProductBody(UUID id, String name, Long priceCents, String type, Boolean inStock) {
     }
 
     /** POST /api/stores/{storeId}/articles/{articleId}/stock/reservations */
