@@ -44,17 +44,23 @@ The order-service uses Flyway migrations to manage the database schema. See the 
 
 The `.gitattributes` file fixes the line endings: `mvnw` always uses LF and `*.cmd` files always use CRLF. Without it, Git on Windows (`core.autocrlf=true`) reports `mvnw.cmd` as modified right after the clone, although its content is the same.
 
-If `git status` still shows `mvnw.cmd` as modified after you pull a branch that contains `.gitattributes`:
+If `git status` still shows `mvnw` or `mvnw.cmd` as modified after you pull a branch that contains `.gitattributes`:
 
-1. Check `git status` first. Commit or stash any other change you want to keep separate.
-2. Renormalize only the two wrapper files:
+1. Look at the change before touching anything: `git diff mvnw mvnw.cmd`. If you really edited a wrapper, keep your change and stop here. If you already staged something, check it with `git diff --cached mvnw mvnw.cmd` or stash it first.
+2. If the diff only shows line endings (lines identical, only `^M` differs), restore the files from Git:
 
 ```bash
-git add --renormalize mvnw mvnw.cmd
+git restore mvnw mvnw.cmd
 git status
 ```
 
-This command stages any change in these two files. If they still appear as staged after it, their content really changed: unstage them with `git restore --staged mvnw mvnw.cmd`, and do not commit them unless you meant to change them.
+3. Only if `git ls-files --eol mvnw mvnw.cmd` shows `i/crlf` (the index itself holds CRLF), renormalize these two files and commit the result in a dedicated commit:
+
+```bash
+git add --renormalize mvnw mvnw.cmd
+```
+
+Do not use `git add --renormalize .`: it stages every tracked change, including work you did not want in the commit.
 
 ## Running the tests
 
