@@ -3,6 +3,7 @@ package com.shoploc.order.infrastructure.adapter.in.web;
 import static com.shoploc.order.support.TestTokens.bearer;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -41,7 +42,7 @@ import org.springframework.test.web.servlet.MockMvc;
 class ParisInstanceIntegrationTest {
 
     private static final Store PARIS_BAKERY = new Store(UUID.randomUUID(), "Boulangerie de Paris");
-    private static final Article BAGUETTE = new Article(UUID.randomUUID(), "Baguette", 130, true);
+    private static final Article BAGUETTE = new Article(UUID.randomUUID(), "Baguette", 130, true, true);
 
     @Autowired
     private MockMvc mvc;
@@ -91,5 +92,15 @@ class ParisInstanceIntegrationTest {
                 .andExpect(status().isUnauthorized());
 
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM customer_order", Integer.class)).isZero();
+    }
+
+    @Test
+    void aParisCustomerReadsTheirCartOnTheParisInstanceButALilleTokenCannot() throws Exception {
+        mvc.perform(get("/api/cart").header("Authorization", bearer(customerId, "paris", "CUSTOMER")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].name").value("Baguette"));
+
+        mvc.perform(get("/api/cart").header("Authorization", bearer(customerId, "lille", "CUSTOMER")))
+                .andExpect(status().isUnauthorized());
     }
 }

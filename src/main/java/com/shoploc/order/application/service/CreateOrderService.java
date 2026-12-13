@@ -39,7 +39,7 @@ import com.shoploc.order.domain.exception.UnavailableArticlesException;
  *   <li>check the payment mode, the cart and the pickup slots (no remote call yet);</li>
  *   <li>read the stores and the current prices from the store-service;</li>
  *   <li>reserve the stock (the order ids are generated before, so the call can be repeated safely);</li>
- *   <li>save the orders and empty the cart in one transaction.</li>
+ *   <li>save the orders and empty the cart in one transaction, only if the cart was not changed meanwhile.</li>
  * </ol>
  * The reservation is done outside the database transaction, so no database connection is held
  * while waiting for the store-service.
@@ -81,9 +81,11 @@ public class CreateOrderService implements CreateOrderUseCase {
 
         checkout.orders().forEach(stockReservation::reserve);
 
+        // The cart is emptied only if it is still the version that was ordered: an article added meanwhile
+        // makes the clear fail (CartModifiedException), which cancels the order save too.
         transaction.inTransaction(() -> {
             orders.save(checkout);
-            carts.clear(command.customer().id());
+            carts.clear(cart);
         });
         return checkout;
     }

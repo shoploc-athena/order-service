@@ -71,8 +71,10 @@ public class HttpCatalogAdapter implements CatalogPort {
         }
     }
 
+    /** A missing inStock is read as out of stock: the cart never offers an article it cannot confirm. */
     private static Article toArticle(ProductBody product) {
         long price = product.priceCents() == null ? 0 : product.priceCents();
-        return new Article(product.id(), product.name(), price, PRODUCT.equals(product.type()));
+        return new Article(product.id(), product.name(), price, PRODUCT.equals(product.type()),
+                Boolean.TRUE.equals(product.inStock()));
     }
 }

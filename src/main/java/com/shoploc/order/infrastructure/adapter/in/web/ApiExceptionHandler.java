@@ -3,9 +3,13 @@ package com.shoploc.order.infrastructure.adapter.in.web;
 import java.util.Comparator;
 import java.util.Map;
 import com.shoploc.order.application.port.out.StoreServiceUnavailableException;
+import com.shoploc.order.domain.exception.CartItemNotFoundException;
+import com.shoploc.order.domain.exception.CartModifiedException;
+import com.shoploc.order.domain.exception.CartStoreConflictException;
 import com.shoploc.order.domain.exception.EmptyCartException;
 import com.shoploc.order.domain.exception.InsufficientStockException;
 import com.shoploc.order.domain.exception.InvalidPickupSlotException;
+import com.shoploc.order.domain.exception.InvalidQuantityException;
 import com.shoploc.order.domain.exception.PaymentModeNotAllowedException;
 import com.shoploc.order.domain.exception.StoreNotFoundException;
 import com.shoploc.order.domain.exception.UnavailableArticlesException;
@@ -18,6 +22,7 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 /**
  * Turns the business exceptions into HTTP errors (application/problem+json).
@@ -31,7 +36,7 @@ public class ApiExceptionHandler {
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ProblemDetail handleInvalidBody(MethodArgumentNotValidException e) {
-        ProblemDetail problem = problem(HttpStatus.BAD_REQUEST, "Invalid order request", "VALIDATION_ERROR");
+        ProblemDetail problem = problem(HttpStatus.BAD_REQUEST, "Invalid request", "VALIDATION_ERROR");
         problem.setProperty("errors", e.getBindingResult().getFieldErrors().stream()
                 .sorted(Comparator.comparing(FieldError::getField))
                 .map(error -> Map.of("field", error.getField(), "message", String.valueOf(error.getDefaultMessage())))
@@ -44,6 +49,34 @@ public class ApiExceptionHandler {
     public ProblemDetail handleUnreadableBody(HttpMessageNotReadableException e) {
         return problem(HttpStatus.BAD_REQUEST, "Malformed JSON, unknown property or value of the wrong type",
                 "INVALID_BODY");
+    }
+
+    /** A path variable of the wrong type, for example an article id that is not a UUID. */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ProblemDetail handleInvalidParameter(MethodArgumentTypeMismatchException e) {
+        return problem(HttpStatus.BAD_REQUEST, "Invalid value for " + e.getName(), "INVALID_PARAMETER");
+    }
+
+    @ExceptionHandler(InvalidQuantityException.class)
+    public ProblemDetail handleInvalidQuantity(InvalidQuantityException e) {
+        return problem(HttpStatus.BAD_REQUEST, e.getMessage(), "INVALID_QUANTITY");
+    }
+
+    @ExceptionHandler(CartItemNotFoundException.class)
+    public ProblemDetail handleCartItemNotFound(CartItemNotFoundException e) {
+        return problem(HttpStatus.NOT_FOUND, e.getMessage(), "CART_ITEM_NOT_FOUND");
+    }
+
+    @ExceptionHandler(CartStoreConflictException.class)
+    public ProblemDetail handleCartStoreConflict(CartStoreConflictException e) {
+        ProblemDetail problem = problem(HttpStatus.CONFLICT, e.getMessage(), "CART_STORE_CONFLICT");
+        problem.setProperty("cartStoreId", e.getCartStoreId());
+        return problem;
+    }
+
+    @ExceptionHandler(CartModifiedException.class)
+    public ProblemDetail handleCartModified(CartModifiedException e) {
+        return problem(HttpStatus.CONFLICT, e.getMessage(), "CART_MODIFIED");
     }
 
     @ExceptionHandler(EmptyCartException.class)

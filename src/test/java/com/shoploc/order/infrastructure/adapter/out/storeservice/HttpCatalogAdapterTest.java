@@ -97,8 +97,18 @@ class HttpCatalogAdapterTest {
         List<Article> articles = adapter.findPublishedArticles(STORE_ID);
 
         assertThat(articles).containsExactly(
-                new Article(breadId, "Bread", 250, true),
-                new Article(wrappingId, "Bread", 250, false));
+                new Article(breadId, "Bread", 250, true, true),
+                new Article(wrappingId, "Bread", 250, false, true));
+    }
+
+    @Test
+    void aProductWithoutStockIsReadAsOutOfStock() {
+        UUID id = UUID.randomUUID();
+        server.expect(requestTo(productsUrl(0))).andRespond(withSuccess(
+                page(List.of(product(id, "PRODUCT").replace("\"inStock\":true", "\"inStock\":false"))),
+                MediaType.APPLICATION_JSON));
+
+        assertThat(adapter.findPublishedArticles(STORE_ID)).containsExactly(new Article(id, "Bread", 250, true, false));
     }
 
     @Test
@@ -120,7 +130,7 @@ class HttpCatalogAdapterTest {
                 "{\"content\":[{\"id\":\"" + id + "\",\"name\":\"Free sample\",\"type\":\"PRODUCT\"}]}",
                 MediaType.APPLICATION_JSON));
 
-        assertThat(adapter.findPublishedArticles(STORE_ID)).containsExactly(new Article(id, "Free sample", 0, true));
+        assertThat(adapter.findPublishedArticles(STORE_ID)).containsExactly(new Article(id, "Free sample", 0, true, false));
 
         server.reset();
         server.expect(requestTo(productsUrl(0))).andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));

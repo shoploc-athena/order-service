@@ -2,12 +2,14 @@ package com.shoploc.order.infrastructure.config;
 
 import java.time.Clock;
 import java.time.Duration;
+import com.shoploc.order.application.port.in.CartUseCase;
 import com.shoploc.order.application.port.in.CreateOrderUseCase;
 import com.shoploc.order.application.port.out.CartPort;
 import com.shoploc.order.application.port.out.CatalogPort;
 import com.shoploc.order.application.port.out.OrderRepository;
 import com.shoploc.order.application.port.out.StockReservationPort;
 import com.shoploc.order.application.port.out.TransactionPort;
+import com.shoploc.order.application.service.CartService;
 import com.shoploc.order.application.service.CreateOrderService;
 import com.shoploc.order.application.service.OrderSettings;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -36,5 +38,10 @@ public class UseCaseConfig {
                 Duration.ofMinutes(properties.orders().minLeadMinutes()),
                 properties.payments().onlineEnabled());
         return new CreateOrderService(carts, catalog, stockReservation, orders, transaction, clock, settings);
+    }
+
+    @Bean
+    public CartUseCase cartUseCase(CartPort carts, CatalogPort catalog) {
+        return new CartService(carts, catalog);
     }
 }

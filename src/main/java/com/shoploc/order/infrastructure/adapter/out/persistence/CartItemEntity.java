@@ -31,6 +31,14 @@ class CartItemEntity {
         // required by JPA
     }
 
+    CartItemEntity(UUID cartId, CartItem item) {
+        this.id = UUID.randomUUID();
+        this.cartId = cartId;
+        this.storeId = item.storeId();
+        this.articleId = item.articleId();
+        this.quantity = item.quantity();
+    }
+
     CartItem toDomain() {
         return new CartItem(storeId, articleId, quantity);
     }
