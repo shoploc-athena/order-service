@@ -44,14 +44,17 @@ The order-service uses Flyway migrations to manage the database schema. See the 
 
 The `.gitattributes` file fixes the line endings: `mvnw` always uses LF and `*.cmd` files always use CRLF. Without it, Git on Windows (`core.autocrlf=true`) reports `mvnw.cmd` as modified right after the clone, although its content is the same.
 
-If `git status` shows `mvnw.cmd` as modified after you pull a branch that contains `.gitattributes`, run:
+If `git status` still shows `mvnw.cmd` as modified after you pull a branch that contains `.gitattributes`:
+
+1. Check `git status` first. Commit or stash any other change you want to keep separate.
+2. Renormalize only the two wrapper files:
 
 ```bash
-git add --renormalize .
+git add --renormalize mvnw mvnw.cmd
 git status
 ```
 
-Then check that only the files you changed appear. Do not commit `mvnw.cmd` unless you really changed it.
+This command stages any change in these two files. If they still appear as staged after it, their content really changed: unstage them with `git restore --staged mvnw mvnw.cmd`, and do not commit them unless you meant to change them.
 
 ## Running the tests
 
