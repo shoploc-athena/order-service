@@ -41,6 +41,7 @@ import com.shoploc.order.domain.exception.UnavailableArticlesException;
  *   <li>reserve the stock (the order ids are generated before, so the call can be repeated safely);</li>
  *   <li>save the orders and empty the cart in one transaction, only if the cart was not changed meanwhile.</li>
  * </ol>
+ * If a reservation or the save fails, the stock already reserved for the orders is released.
  * The reservation is done outside the database transaction, so no database connection is held
  * while waiting for the store-service.
  * <p>
@@ -79,15 +80,39 @@ public class CreateOrderService implements CreateOrderUseCase {
 
         Checkout checkout = buildCheckout(command, cart, slotByStore, now);
 
-        checkout.orders().forEach(stockReservation::reserve);
-
-        // The cart is emptied only if it is still the version that was ordered: an article added meanwhile
-        // makes the clear fail (CartModifiedException), which cancels the order save too.
-        transaction.inTransaction(() -> {
-            orders.save(checkout);
-            carts.clear(cart);
-        });
+        List<Order> reserved = new ArrayList<>();
+        try {
+            for (Order order : checkout.orders()) {
+                // Added before the call: after a timeout we cannot know if the stock was reserved,
+                // and releasing an order that has no reservation is harmless.
+                reserved.add(order);
+                stockReservation.reserve(order);
+            }
+            // The cart is emptied only if it is still the version that was ordered: an article added meanwhile
+            // makes the clear fail (CartModifiedException), which cancels the order save too.
+            transaction.inTransaction(() -> {
+                orders.save(checkout);
+                carts.clear(cart);
+            });
+        } catch (RuntimeException e) {
+            releaseQuietly(reserved, e);
+            throw e;
+        }
         return checkout;
+    }
+
+    /**
+     * No order was saved, so the stock reserved for them goes back on sale. A release that fails is kept
+     * as a suppressed exception: the customer still gets the first error, which explains the real problem.
+     */
+    private void releaseQuietly(List<Order> reserved, RuntimeException failure) {
+        for (Order order : reserved) {
+            try {
+                stockReservation.release(order.id());
+            } catch (RuntimeException releaseError) {
+                failure.addSuppressed(releaseError);
+            }
+        }
     }
 
     /** Only payment at the store is open for now; ONLINE needs the payment feature flag; WALLET is not available. */

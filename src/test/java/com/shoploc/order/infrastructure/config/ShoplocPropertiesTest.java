@@ -15,7 +15,8 @@ class ShoplocPropertiesTest {
     private static final Jwt JWT = new Jwt("test-secret-for-unit-tests-only-0123456789");
     private static final Orders ORDERS = new Orders(30);
     private static final Payments PAYMENTS = new Payments(false);
-    private static final StoreService STORE = new StoreService("http://store-service", Duration.ofSeconds(2));
+    private static final String KEY = "test-internal-key-for-unit-tests-only-0123";
+    private static final StoreService STORE = new StoreService("http://store-service", Duration.ofSeconds(2), KEY);
 
     @Test
     void acceptsCompleteSettings() {
@@ -57,9 +58,9 @@ class ShoplocPropertiesTest {
 
     @Test
     void refusesAnIncompleteStoreServiceSetting() {
-        StoreService noUrl = new StoreService("", Duration.ofSeconds(2));
-        StoreService nullUrl = new StoreService(null, Duration.ofSeconds(2));
-        StoreService noTimeout = new StoreService("http://store-service", null);
+        StoreService noUrl = new StoreService("", Duration.ofSeconds(2), KEY);
+        StoreService nullUrl = new StoreService(null, Duration.ofSeconds(2), KEY);
+        StoreService noTimeout = new StoreService("http://store-service", null, KEY);
 
         assertThatThrownBy(() -> new ShoplocProperties("lille", JWT, ORDERS, PAYMENTS, noUrl))
                 .hasMessageContaining("STORE_SERVICE_URL");
@@ -69,5 +70,16 @@ class ShoplocPropertiesTest {
                 .hasMessageContaining("STORE_SERVICE_URL");
         assertThatThrownBy(() -> new ShoplocProperties("lille", JWT, ORDERS, PAYMENTS, null))
                 .hasMessageContaining("STORE_SERVICE_URL");
+    }
+
+    @Test
+    void refusesAMissingOrShortInternalApiKey() {
+        StoreService noKey = new StoreService("http://store-service", Duration.ofSeconds(2), null);
+        StoreService shortKey = new StoreService("http://store-service", Duration.ofSeconds(2), "too-short");
+
+        assertThatThrownBy(() -> new ShoplocProperties("lille", JWT, ORDERS, PAYMENTS, noKey))
+                .hasMessageContaining("INTERNAL_API_KEY");
+        assertThatThrownBy(() -> new ShoplocProperties("lille", JWT, ORDERS, PAYMENTS, shortKey))
+                .hasMessageContaining("INTERNAL_API_KEY");
     }
 }

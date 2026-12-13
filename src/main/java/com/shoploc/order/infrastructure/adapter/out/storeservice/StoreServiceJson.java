@@ -31,12 +31,30 @@ final class StoreServiceJson {
     record ProductBody(UUID id, String name, Long priceCents, String type, Boolean inStock) {
     }
 
-    /** POST /api/stores/{storeId}/articles/{articleId}/stock/reservations */
-    record ReserveBody(UUID orderId, int quantity) {
+    /** POST /internal/stock-reservations: the products of one order, reserved all together or not at all. */
+    record ReserveOrderBody(UUID orderId, List<LineBody> lines) {
     }
 
-    /** The ProblemDetail of a store-service error; "code" tells why (for example INSUFFICIENT_STOCK). */
+    record LineBody(UUID articleId, int quantity) {
+    }
+
+    /**
+     * The ProblemDetail of a store-service error. "code" tells why (for example INSUFFICIENT_STOCK) and,
+     * for INSUFFICIENT_STOCK and ARTICLE_NOT_FOUND, "articles" lists every article in error.
+     */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record ProblemBody(String code) {
+    record ProblemBody(String code, List<ArticleBody> articles) {
+
+        /** Used when the error body cannot be read: no code, no article. */
+        static final ProblemBody EMPTY = new ProblemBody(null, List.of());
+
+        List<UUID> articleIds() {
+            return articles == null ? List.of() : articles.stream().map(ArticleBody::articleId).toList();
+        }
+    }
+
+    /** One article of a ProblemDetail; store-service also sends "requested" and "available", not used here. */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record ArticleBody(UUID articleId) {
     }
 }

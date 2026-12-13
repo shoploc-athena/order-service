@@ -28,7 +28,8 @@ class ServiceTokenAndHeadersTest {
     private static ShoplocProperties properties(String city) {
         return new ShoplocProperties(city, new ShoplocProperties.Jwt(SECRET), new ShoplocProperties.Orders(30),
                 new ShoplocProperties.Payments(false),
-                new ShoplocProperties.StoreService("http://store-service", Duration.ofSeconds(2)));
+                new ShoplocProperties.StoreService("http://store-service", Duration.ofSeconds(2),
+                        "test-internal-key-for-unit-tests-only-0123"));
     }
 
     private static Jwt decode(String token) {

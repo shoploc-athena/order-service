@@ -3,6 +3,7 @@ package com.shoploc.order.application.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -37,6 +38,7 @@ import com.shoploc.order.domain.OrderStatus;
 import com.shoploc.order.domain.PaymentMode;
 import com.shoploc.order.domain.PaymentStatus;
 import com.shoploc.order.domain.Store;
+import com.shoploc.order.domain.exception.CartModifiedException;
 import com.shoploc.order.domain.exception.EmptyCartException;
 import com.shoploc.order.domain.exception.InsufficientStockException;
 import com.shoploc.order.domain.exception.InvalidPickupSlotException;
@@ -170,6 +172,7 @@ class CreateOrderServiceTest {
             inOrder.verify(stockReservation).reserve(checkout.orders().get(1));
             inOrder.verify(orders).save(checkout);
             inOrder.verify(carts).clear(cart);
+            verify(stockReservation, never()).release(any());
         }
 
         @Test
@@ -391,6 +394,72 @@ class CreateOrderServiceTest {
             work.getValue().run();
             verify(orders).save(any());
             verify(carts).clear(cart);
+        }
+    }
+
+    /** Nothing was saved: the stock reserved for the orders must go back on sale. */
+    @Nested
+    class ReleaseOnFailure {
+
+        private final ArgumentCaptor<Order> reservedOrders = ArgumentCaptor.forClass(Order.class);
+
+        /** A cart with two stores: the bakery order is reserved first, then the butcher order. */
+        private final CreateOrderCommand twoStores = onSite(slotFor(BAKERY), slotFor(BUTCHER));
+
+        @BeforeEach
+        void cartWithTwoStores() {
+            cartContains(item(BAKERY, BREAD, 1), item(BUTCHER, STEAK, 1));
+        }
+
+        private List<UUID> idsOfReservedOrders() {
+            verify(stockReservation, times(2)).reserve(reservedOrders.capture());
+            return reservedOrders.getAllValues().stream().map(Order::id).toList();
+        }
+
+        @Test
+        void aFailedSecondReservationReleasesTheFirstOrder() {
+            doThrow(new InsufficientStockException(List.of(STEAK.id())))
+                    .when(stockReservation).reserve(argThat(order -> order.store().equals(BUTCHER)));
+
+            assertThatThrownBy(() -> service.createOrder(twoStores)).isInstanceOf(InsufficientStockException.class);
+
+            List<UUID> orderIds = idsOfReservedOrders();
+            verify(stockReservation).release(orderIds.get(0));
+            // The failed order is released too: after a timeout we cannot know if it was reserved
+            verify(stockReservation).release(orderIds.get(1));
+            assertNothingSaved();
+        }
+
+        @Test
+        void aFailedSaveReleasesEveryOrder() {
+            doThrow(new IllegalStateException("database down")).when(orders).save(any());
+
+            assertThatThrownBy(() -> service.createOrder(twoStores)).isInstanceOf(IllegalStateException.class);
+
+            idsOfReservedOrders().forEach(orderId -> verify(stockReservation).release(orderId));
+        }
+
+        @Test
+        void aCartChangedDuringTheOrderReleasesEveryOrder() {
+            doThrow(new CartModifiedException()).when(carts).clear(any());
+
+            assertThatThrownBy(() -> service.createOrder(twoStores)).isInstanceOf(CartModifiedException.class);
+
+            idsOfReservedOrders().forEach(orderId -> verify(stockReservation).release(orderId));
+        }
+
+        @Test
+        void aFailedReleaseKeepsTheFirstErrorAndTriesTheOtherOrders() {
+            IllegalStateException saveError = new IllegalStateException("database down");
+            doThrow(saveError).when(orders).save(any());
+            StoreServiceUnavailableException releaseError = new StoreServiceUnavailableException("down", null);
+            doThrow(releaseError).doNothing().when(stockReservation).release(any());
+
+            assertThatThrownBy(() -> service.createOrder(twoStores))
+                    .isSameAs(saveError)
+                    .satisfies(e -> assertThat(e.getSuppressed()).containsExactly(releaseError));
+
+            verify(stockReservation, times(2)).release(any());
         }
     }
 

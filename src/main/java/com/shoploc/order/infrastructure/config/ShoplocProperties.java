@@ -25,16 +25,20 @@ public record ShoplocProperties(String city, Jwt jwt, Orders orders, Payments pa
     public record Payments(boolean onlineEnabled) {
     }
 
-    /** @param url base URL of the store-service of the same city; @param timeout connection and read timeout */
-    public record StoreService(String url, Duration timeout) {
+    /**
+     * @param url            base URL of the store-service of the same city (no default: in a container,
+     *                       localhost would be order-service itself)
+     * @param timeout        connection and read timeout
+     * @param internalApiKey key sent in X-Internal-Api-Key to /internal/** of store-service (stock reservations)
+     */
+    public record StoreService(String url, Duration timeout, String internalApiKey) {
     }
 
     public ShoplocProperties {
         if (city == null || city.isBlank()) {
             throw new IllegalStateException("CITY must be set");
         }
-        if (jwt == null || jwt.secret() == null
-                || jwt.secret().getBytes(StandardCharsets.UTF_8).length < MIN_SECRET_BYTES) {
+        if (jwt == null || isTooShort(jwt.secret())) {
             throw new IllegalStateException("JWT_SECRET must be set and contain at least 32 bytes");
         }
         if (orders == null || orders.minLeadMinutes() < 0) {
@@ -47,5 +51,13 @@ public record ShoplocProperties(String city, Jwt jwt, Orders orders, Payments pa
                 || storeService.timeout() == null) {
             throw new IllegalStateException("STORE_SERVICE_URL and shoploc.store-service.timeout must be set");
         }
+        if (isTooShort(storeService.internalApiKey())) {
+            throw new IllegalStateException("INTERNAL_API_KEY must be set and contain at least 32 bytes");
+        }
+    }
+
+    /** Secrets are measured in bytes, as the HMAC key (JWT) and store-service (internal key) do. */
+    private static boolean isTooShort(String secret) {
+        return secret == null || secret.getBytes(StandardCharsets.UTF_8).length < MIN_SECRET_BYTES;
     }
 }

@@ -77,6 +77,12 @@ Errors are `application/problem+json` with a `code`: 400 (`VALIDATION_ERROR`, `I
 with `articleIds`; `CART_MODIFIED` when the cart changed during the order), 422 (`PAYMENT_MODE_NOT_ALLOWED`),
 503 (`STORE_SERVICE_UNAVAILABLE`).
 
+Stock reservation: for each order, order-service makes one call to the internal API of store-service
+(`POST /internal/stock-reservations`, header `X-Internal-Api-Key`). store-service reserves all the products of
+the order or none of them, and lists every article that is short. Services have no stock and are not sent.
+If a later reservation, the save or the cart clear fails, the stock already reserved is released
+(`POST /internal/stock-reservations/{orderId}/release`), so nothing stays reserved without an order.
+
 ## Cart
 
 The cart belongs to the customer of the token (role `CUSTOMER`). Every call returns the whole cart, with the
@@ -101,7 +107,7 @@ Concurrency: the cart has a version (optimistic locking). A change based on an o
 if it is still the ordered version, so an article added during the order is never lost.
 
 Known limits: the exact stock is only checked when the order reserves it; when `CART_MODIFIED` happens
-after the reservation, the reserved stock is released by GLOP-99 (same as the other failures after reservation).
+after the reservation, the reserved stock is released (see Create an order).
 Out of scope for the MVP: multi-store cart, cart merge, cart expiry.
 
 ## Configuration
@@ -113,11 +119,13 @@ All values come from environment variables. Never commit real values.
 | `CITY` | yes | – | City of this instance (`lille`, `paris`); tokens of another city are refused |
 | `JWT_SECRET` | yes | – | Secret shared with user-service and store-service (at least 32 bytes) |
 | `DB_URL`, `DB_USER`, `DB_PASSWORD` | no | local PostgreSQL | Database of the city |
-| `STORE_SERVICE_URL` | no | `http://localhost:8080` | store-service of the same city |
+| `STORE_SERVICE_URL` | yes | – | store-service of the same city (docker-compose: `http://store-service-lille:8080`) |
+| `INTERNAL_API_KEY` | yes | – | Key of the `/internal/**` routes of store-service, same value as store-service (at least 32 bytes) |
 | `ORDERS_MIN_LEAD_MINUTES` | no | `30` | Shortest delay between now and the start of a pickup slot |
 | `PAYMENTS_ONLINE_ENABLED` | no | `false` | ONLINE payment is refused (422) while false |
 
-The service refuses to start if `CITY` or `JWT_SECRET` is missing. The tests use the fake values of
+The service refuses to start if `CITY`, `JWT_SECRET`, `STORE_SERVICE_URL` or `INTERNAL_API_KEY` is missing,
+or if a secret is shorter than 32 bytes. The tests use the fake values of
 `src/test/resources/application-test.properties`.
 
 ## Prerequisites
@@ -141,13 +149,15 @@ The PostgreSQL container is started once per test run and shared by all the test
 ## Run locally
 
 ```bash
-CITY=lille JWT_SECRET=<the shared secret> ./mvnw spring-boot:run
+CITY=lille JWT_SECRET=<the shared secret> INTERNAL_API_KEY=<the internal key> \
+STORE_SERVICE_URL=http://localhost:8080 SERVER_PORT=8082 ./mvnw spring-boot:run
 ```
 
-The service listens on port 8080 by default. Check that it is up:
+The service listens on port 8080 by default; here `SERVER_PORT=8082` leaves 8080 to store-service (same ports
+as in docker-compose). Check that it is up:
 
 ```bash
-curl http://localhost:8080/actuator/health
+curl http://localhost:8082/actuator/health
 ```
 
 Expected response: `{"status":"UP"}`
