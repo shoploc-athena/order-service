@@ -7,13 +7,11 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import com.shoploc.order.domain.exception.CartItemNotFoundException;
-import com.shoploc.order.domain.exception.CartStoreConflictException;
 
 /**
  * The single cart of a customer. The cart is immutable: each change returns a new cart.
  * <p>
- * MVP rule: articles can only be added from one store at a time ({@link #add}). Order creation still
- * accepts a cart of several stores (one order per store), so this rule can be lifted later.
+ * It can hold articles of several stores: the order creation makes one order per store (GLOP-98).
  *
  * @param version incremented by the storage at each change; a change based on an older version is refused,
  *                so two concurrent changes (or a change during the order creation) never overwrite each other
@@ -45,19 +43,8 @@ public record Cart(UUID customerId, List<CartItem> items, long version) {
         return items.stream().filter(item -> item.storeId().equals(storeId)).toList();
     }
 
-    /**
-     * Adds an article. If it is already in the cart, the quantities are summed.
-     *
-     * @throws CartStoreConflictException if the cart already contains articles of another store
-     */
+    /** Adds an article, from any store. If it is already in the cart, the quantities are summed. */
     public Cart add(CartItem newItem) {
-        storeIds().stream()
-                .filter(storeId -> !storeId.equals(newItem.storeId()))
-                .findFirst()
-                .ifPresent(otherStoreId -> {
-                    throw new CartStoreConflictException(otherStoreId);
-                });
-
         List<CartItem> newItems = new ArrayList<>();
         boolean merged = false;
         for (CartItem item : items) {

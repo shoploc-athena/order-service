@@ -13,7 +13,7 @@ public record ShoplocProperties(String city, Jwt jwt, Orders orders, Payments pa
 
     private static final int MIN_SECRET_BYTES = 32;
 
-    /** Secret shared with user-service (signs user tokens) and store-service (checks the order-service token). */
+    /** Secret shared with user-service, which signs the user tokens that order-service checks. */
     public record Jwt(String secret) {
     }
 

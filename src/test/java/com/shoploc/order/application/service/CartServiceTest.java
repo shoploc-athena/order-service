@@ -22,7 +22,6 @@ import com.shoploc.order.domain.Article;
 import com.shoploc.order.domain.Cart;
 import com.shoploc.order.domain.CartItem;
 import com.shoploc.order.domain.exception.CartItemNotFoundException;
-import com.shoploc.order.domain.exception.CartStoreConflictException;
 import com.shoploc.order.domain.exception.InsufficientStockException;
 import com.shoploc.order.domain.exception.UnavailableArticlesException;
 import org.junit.jupiter.api.BeforeEach;
@@ -109,13 +108,19 @@ class CartServiceTest {
         }
 
         @Test
-        void anArticleOfAnotherStoreIsRefusedWithoutCallingTheStoreService() {
+        void anArticleOfAnotherStoreIsCheckedInThatStoreAndAdded() {
+            Article steak = new Article(UUID.randomUUID(), "Steak", 1200, true, true);
+            when(catalog.findPublishedArticles(BUTCHER)).thenReturn(List.of(steak));
             storedCart(item(BREAD, 1));
-            AddCartItemCommand steak = add(BUTCHER, CROISSANT, 1);
 
-            assertThatThrownBy(() -> service.addItem(steak)).isInstanceOf(CartStoreConflictException.class);
-            verifyNoInteractions(catalog);
-            verify(carts, never()).save(any());
+            CartView view = service.addItem(add(BUTCHER, steak, 1));
+
+            verify(carts).save(new Cart(CUSTOMER_ID, List.of(item(BREAD, 1), new CartItem(BUTCHER, steak.id(), 1)), 5));
+            // Both stores are priced: the bread stays available next to the steak, each store is read once
+            assertThat(view.totalCents()).isEqualTo(250 + 1200);
+            assertThat(view.lines()).allMatch(CartView.Line::available);
+            verify(catalog, times(1)).findPublishedArticles(BAKERY);
+            verify(catalog, times(1)).findPublishedArticles(BUTCHER);
         }
 
         @Test

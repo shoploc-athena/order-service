@@ -6,7 +6,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.util.List;
 import java.util.UUID;
 import com.shoploc.order.domain.exception.CartItemNotFoundException;
-import com.shoploc.order.domain.exception.CartStoreConflictException;
 import com.shoploc.order.domain.exception.InvalidQuantityException;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -81,14 +80,14 @@ class CartTest {
         }
 
         @Test
-        void refusesAnArticleOfAnotherStoreAndGivesTheStoreOfTheCart() {
-            Cart cart = Cart.empty(CUSTOMER_ID).add(new CartItem(BAKERY, BREAD, 1));
+        void acceptsArticlesOfSeveralStores() {
+            CartItem bread = new CartItem(BAKERY, BREAD, 1);
             CartItem steak = new CartItem(BUTCHER, UUID.randomUUID(), 1);
 
-            assertThatThrownBy(() -> cart.add(steak))
-                    .isInstanceOfSatisfying(CartStoreConflictException.class,
-                            e -> assertThat(e.getCartStoreId()).isEqualTo(BAKERY))
-                    .hasMessageContaining("another store");
+            Cart cart = Cart.empty(CUSTOMER_ID).add(bread).add(steak);
+
+            assertThat(cart.items()).containsExactly(bread, steak);
+            assertThat(cart.storeIds()).containsExactly(BAKERY, BUTCHER);
         }
     }
 

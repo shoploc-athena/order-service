@@ -26,7 +26,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/cart")
 @SecurityRequirement(name = OpenApiConfig.BEARER)
-@Tag(name = "Cart", description = "Cart of the customer (articles of one store for now)")
+@Tag(name = "Cart", description = "Cart of the customer (articles of one or several stores)")
 @ApiResponse(responseCode = "401", description = "Missing, expired, invalid or other-city token")
 @ApiResponse(responseCode = "403", description = "The caller is not a customer")
 public class CartController {
@@ -52,8 +52,8 @@ public class CartController {
                     @ApiResponse(responseCode = "200", description = "The cart after the change"),
                     @ApiResponse(responseCode = "400", description = "Invalid body or quantity "
                             + "(VALIDATION_ERROR, INVALID_BODY, INVALID_QUANTITY)"),
-                    @ApiResponse(responseCode = "409", description = "Article of another store (CART_STORE_CONFLICT, "
-                            + "with cartStoreId), not published in this store (ARTICLES_UNAVAILABLE), out of stock "
+                    @ApiResponse(responseCode = "409", description = "Article not published in this store "
+                            + "(ARTICLES_UNAVAILABLE), out of stock "
                             + "(INSUFFICIENT_STOCK) or cart changed meanwhile (CART_MODIFIED)"),
                     @ApiResponse(responseCode = "503", description = "store-service unreachable (STORE_SERVICE_UNAVAILABLE)")})
     public CartResponse addItem(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody AddCartItemRequest request) {

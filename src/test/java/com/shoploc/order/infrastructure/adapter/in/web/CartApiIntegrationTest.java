@@ -4,7 +4,6 @@ import static com.shoploc.order.support.TestTokens.bearer;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.containsInAnyOrder;
-import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
@@ -19,9 +18,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import com.shoploc.order.application.port.out.CartPort;
 import com.shoploc.order.application.port.out.CatalogPort;
 import com.shoploc.order.application.port.out.StockReservationPort;
@@ -88,6 +89,7 @@ class CartApiIntegrationTest {
         jdbc.execute("TRUNCATE TABLE order_status_history, order_line, customer_order, order_checkout, cart_item, cart CASCADE");
         customerId = UUID.randomUUID();
         when(catalog.findActiveStore(BAKERY.id())).thenReturn(Optional.of(BAKERY));
+        when(catalog.findActiveStore(BUTCHER.id())).thenReturn(Optional.of(BUTCHER));
         when(catalog.findPublishedArticles(BAKERY.id())).thenReturn(List.of(BREAD, CROISSANT, SOLD_OUT_CAKE));
         when(catalog.findPublishedArticles(BUTCHER.id())).thenReturn(List.of(STEAK));
     }
@@ -112,11 +114,16 @@ class CartApiIntegrationTest {
                 .content("{\"quantity\":" + quantity + "}");
     }
 
-    private static MockHttpServletRequestBuilder createOrder(Store store) {
+    /** One pickup slot per store, in one hour. */
+    private static MockHttpServletRequestBuilder createOrder(Store... stores) {
         Instant start = Instant.now().plus(1, ChronoUnit.HOURS).truncatedTo(ChronoUnit.SECONDS);
-        return post("/api/orders").contentType(MediaType.APPLICATION_JSON).content("""
-                {"slots":[{"storeId":"%s","pickupSlotStart":"%s","pickupSlotEnd":"%s"}],"paymentMode":"ON_SITE"}"""
-                .formatted(store.id(), start, start.plus(30, ChronoUnit.MINUTES)));
+        String slots = Arrays.stream(stores)
+                .map(store -> """
+                        {"storeId":"%s","pickupSlotStart":"%s","pickupSlotEnd":"%s"}"""
+                        .formatted(store.id(), start, start.plus(30, ChronoUnit.MINUTES)))
+                .collect(Collectors.joining(","));
+        return post("/api/orders").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"slots\":[" + slots + "],\"paymentMode\":\"ON_SITE\"}");
     }
 
     private List<Integer> storedQuantities() {
@@ -250,19 +257,6 @@ class CartApiIntegrationTest {
     class RefusedChanges {
 
         @Test
-        void anArticleOfAnotherStoreGives409WithTheStoreOfTheCart() throws Exception {
-            asCustomer(addItem(BAKERY, BREAD, 1));
-
-            asCustomer(addItem(BUTCHER, STEAK, 1))
-                    .andExpect(status().isConflict())
-                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
-                    .andExpect(jsonPath("$.code").value("CART_STORE_CONFLICT"))
-                    .andExpect(jsonPath("$.cartStoreId").value(BAKERY.id().toString()))
-                    .andExpect(jsonPath("$.detail").value(containsString("another store")));
-            assertThat(storedQuantities()).containsExactly(1);
-        }
-
-        @Test
         void anArticleNotSoldByTheGivenStoreGives409() throws Exception {
             asCustomer(addItem(BUTCHER, BREAD, 1))
                     .andExpect(status().isConflict())
@@ -354,12 +348,23 @@ class CartApiIntegrationTest {
             assertThat(count("customer_order")).isEqualTo(1);
         }
 
+        /** Review of PR #8: the several-stores journey must work through the API, without writing in the database. */
         @Test
-        void afterAnOrderTheCustomerCanFillTheCartWithAnotherStore() throws Exception {
-            asCustomer(addItem(BAKERY, BREAD, 1));
-            asCustomer(createOrder(BAKERY)).andExpect(status().isCreated());
+        void aCartOfTwoStoresFilledThroughTheApiGivesOneOrderPerStore() throws Exception {
+            asCustomer(addItem(BAKERY, BREAD, 2)).andExpect(status().isOk());
+            asCustomer(addItem(BUTCHER, STEAK, 1))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.items", hasSize(2)))
+                    .andExpect(jsonPath("$.totalCents").value(500 + 1200));
 
-            asCustomer(addItem(BUTCHER, STEAK, 1)).andExpect(status().isOk());
+            asCustomer(createOrder(BAKERY, BUTCHER))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.orders", hasSize(2)))
+                    .andExpect(jsonPath("$.totalCents").value(1700));
+
+            asCustomer(get("/api/cart")).andExpect(jsonPath("$.items", hasSize(0)));
+            assertThat(count("order_checkout")).isEqualTo(1);
+            assertThat(count("customer_order")).isEqualTo(2);
         }
 
         /** Review of PR #8: an article added while the order is created must not be deleted without being ordered. */

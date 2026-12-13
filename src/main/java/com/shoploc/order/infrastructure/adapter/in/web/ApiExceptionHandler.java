@@ -5,7 +5,6 @@ import java.util.Map;
 import com.shoploc.order.application.port.out.StoreServiceUnavailableException;
 import com.shoploc.order.domain.exception.CartItemNotFoundException;
 import com.shoploc.order.domain.exception.CartModifiedException;
-import com.shoploc.order.domain.exception.CartStoreConflictException;
 import com.shoploc.order.domain.exception.EmptyCartException;
 import com.shoploc.order.domain.exception.InsufficientStockException;
 import com.shoploc.order.domain.exception.InvalidPickupSlotException;
@@ -65,13 +64,6 @@ public class ApiExceptionHandler {
     @ExceptionHandler(CartItemNotFoundException.class)
     public ProblemDetail handleCartItemNotFound(CartItemNotFoundException e) {
         return problem(HttpStatus.NOT_FOUND, e.getMessage(), "CART_ITEM_NOT_FOUND");
-    }
-
-    @ExceptionHandler(CartStoreConflictException.class)
-    public ProblemDetail handleCartStoreConflict(CartStoreConflictException e) {
-        ProblemDetail problem = problem(HttpStatus.CONFLICT, e.getMessage(), "CART_STORE_CONFLICT");
-        problem.setProperty("cartStoreId", e.getCartStoreId());
-        return problem;
     }
 
     @ExceptionHandler(CartModifiedException.class)

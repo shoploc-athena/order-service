@@ -18,7 +18,7 @@ import com.shoploc.order.domain.exception.InsufficientStockException;
 import com.shoploc.order.domain.exception.UnavailableArticlesException;
 
 /**
- * Reads and changes the cart of the customer. The business rules (one store, quantities) are in {@link Cart};
+ * Reads and changes the cart of the customer. The business rules (quantities) are in {@link Cart};
  * this class loads the cart, checks the article in the store-service, and saves the result.
  * <p>
  * This class has no Spring annotation: it is declared as a bean in the infrastructure (UseCaseConfig).
@@ -58,8 +58,8 @@ public class CartService implements CartUseCase {
         }
 
         carts.save(updated);
-        // After a successful add, every article of the cart belongs to this store
-        return CartView.of(updated, storeArticles);
+        // The articles of this store were just read: only the other stores of the cart are asked
+        return priced(updated, command.storeId(), storeArticles);
     }
 
     @Override
@@ -80,10 +80,17 @@ public class CartService implements CartUseCase {
         return carts.findByCustomerId(customerId).orElseGet(() -> Cart.empty(customerId));
     }
 
-    /** Reads the current prices: one store-service call per store of the cart (one for the MVP). */
+    /** Reads the current prices: one store-service call per store of the cart. */
     private CartView priced(Cart cart) {
-        Map<UUID, Article> articles = new HashMap<>();
-        cart.storeIds().forEach(storeId -> articles.putAll(publishedArticles(storeId)));
+        return priced(cart, null, Map.of());
+    }
+
+    /** Same, without asking again for the articles of {@code readStoreId}, already read in {@code readArticles}. */
+    private CartView priced(Cart cart, UUID readStoreId, Map<UUID, Article> readArticles) {
+        Map<UUID, Article> articles = new HashMap<>(readArticles);
+        cart.storeIds().stream()
+                .filter(storeId -> !storeId.equals(readStoreId))
+                .forEach(storeId -> articles.putAll(publishedArticles(storeId)));
         return CartView.of(cart, articles);
     }
 
