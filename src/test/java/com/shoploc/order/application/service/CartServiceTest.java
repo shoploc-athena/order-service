@@ -150,6 +150,19 @@ class CartServiceTest {
             assertThatThrownBy(() -> service.addItem(bread)).isInstanceOf(StoreServiceUnavailableException.class);
             verify(carts, never()).save(any());
         }
+
+        /** Review of PR #8: an error must leave the cart unchanged, or a retry adds the quantity twice. */
+        @Test
+        void nothingIsSavedWhenAnotherStoreOfTheCartCannotBePriced() {
+            Article steak = new Article(UUID.randomUUID(), "Steak", 1200, true, true);
+            when(catalog.findPublishedArticles(BUTCHER)).thenReturn(List.of(steak));
+            when(catalog.findPublishedArticles(BAKERY)).thenThrow(new StoreServiceUnavailableException("down", null));
+            storedCart(item(BREAD, 1));
+            AddCartItemCommand addSteak = add(BUTCHER, steak, 1);
+
+            assertThatThrownBy(() -> service.addItem(addSteak)).isInstanceOf(StoreServiceUnavailableException.class);
+            verify(carts, never()).save(any());
+        }
     }
 
     @Nested
@@ -171,6 +184,28 @@ class CartServiceTest {
 
             assertThatThrownBy(() -> service.changeQuantity(CUSTOMER_ID, croissantId, 2))
                     .isInstanceOf(CartItemNotFoundException.class);
+            verify(carts, never()).save(any());
+        }
+
+        @Test
+        void aQuantityIsNotChangedWhenTheCartCannotBePriced() {
+            storedCart(item(BREAD, 1));
+            when(catalog.findPublishedArticles(BAKERY)).thenThrow(new StoreServiceUnavailableException("down", null));
+            UUID breadId = BREAD.id();
+
+            assertThatThrownBy(() -> service.changeQuantity(CUSTOMER_ID, breadId, 4))
+                    .isInstanceOf(StoreServiceUnavailableException.class);
+            verify(carts, never()).save(any());
+        }
+
+        @Test
+        void anArticleIsNotRemovedWhenTheCartCannotBePriced() {
+            storedCart(item(BREAD, 1), item(CROISSANT, 2));
+            when(catalog.findPublishedArticles(BAKERY)).thenThrow(new StoreServiceUnavailableException("down", null));
+            UUID breadId = BREAD.id();
+
+            assertThatThrownBy(() -> service.removeItem(CUSTOMER_ID, breadId))
+                    .isInstanceOf(StoreServiceUnavailableException.class);
             verify(carts, never()).save(any());
         }
 

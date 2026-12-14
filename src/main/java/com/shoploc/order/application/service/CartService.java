@@ -20,6 +20,7 @@ import com.shoploc.order.domain.exception.UnavailableArticlesException;
 /**
  * Reads and changes the cart of the customer. The business rules (quantities) are in {@link Cart};
  * this class loads the cart, checks the article in the store-service, and saves the result.
+ * Every change reads the prices BEFORE saving: an error from store-service leaves the cart unchanged.
  * <p>
  * This class has no Spring annotation: it is declared as a bean in the infrastructure (UseCaseConfig).
  */
@@ -57,23 +58,27 @@ public class CartService implements CartUseCase {
             throw new InsufficientStockException(List.of(command.articleId()));
         }
 
+        // Prices first (the articles of this store were just read: only the other stores are asked),
+        // then the save: if store-service fails, the cart is not changed and a retry cannot add twice
+        CartView view = priced(updated, command.storeId(), storeArticles);
         carts.save(updated);
-        // The articles of this store were just read: only the other stores of the cart are asked
-        return priced(updated, command.storeId(), storeArticles);
+        return view;
     }
 
     @Override
     public CartView changeQuantity(UUID customerId, UUID articleId, int quantity) {
         Cart updated = currentCart(customerId).changeQuantity(articleId, quantity);
+        CartView view = priced(updated);
         carts.save(updated);
-        return priced(updated);
+        return view;
     }
 
     @Override
     public CartView removeItem(UUID customerId, UUID articleId) {
         Cart updated = currentCart(customerId).remove(articleId);
+        CartView view = priced(updated);
         carts.save(updated);
-        return priced(updated);
+        return view;
     }
 
     private Cart currentCart(UUID customerId) {

@@ -7,6 +7,8 @@ import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.hasSize;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -325,6 +327,27 @@ class CartApiIntegrationTest {
                     .andExpect(status().isServiceUnavailable())
                     .andExpect(jsonPath("$.code").value("STORE_SERVICE_UNAVAILABLE"));
             assertThat(count("cart_item")).isZero();
+        }
+
+        /**
+         * Review of PR #8: the add of the steak is answered 503 because the bakery (the other store of the cart)
+         * cannot be priced. The steak must not be saved, so the retry gives 1 steak, not 2.
+         */
+        @Test
+        void aRetryAfterA503DoesNotAddTheQuantityTwice() throws Exception {
+            asCustomer(addItem(BAKERY, BREAD, 2)).andExpect(status().isOk());
+            List<Article> bakeryArticles = catalog.findPublishedArticles(BAKERY.id());
+            doThrow(new StoreServiceUnavailableException("down", null)).when(catalog).findPublishedArticles(BAKERY.id());
+
+            asCustomer(addItem(BUTCHER, STEAK, 1)).andExpect(status().isServiceUnavailable());
+            assertThat(storedQuantities()).containsExactly(2);
+
+            doReturn(bakeryArticles).when(catalog).findPublishedArticles(BAKERY.id());
+            asCustomer(addItem(BUTCHER, STEAK, 1))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.items", hasSize(2)))
+                    .andExpect(jsonPath("$.totalCents").value(2 * 250 + 1200));
+            assertThat(storedQuantities()).containsExactly(1, 2);
         }
     }
 

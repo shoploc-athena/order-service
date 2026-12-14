@@ -95,12 +95,12 @@ current names and prices read from store-service (`totalCents` only counts the `
 | `PUT /api/cart/items/{articleId}` | `{"quantity":2}` | Change the quantity |
 | `DELETE /api/cart/items/{articleId}` | | Remove the article (no error if it is not there) |
 
-Rules: one store per cart for the MVP, quantity from 1 to 99, the article must be published in the given store
-and in stock. The price is never sent by the client.
+Rules: the cart can hold articles of several stores (the order makes one order per store), quantity from
+1 to 99, the article must be published in the given store and in stock. The price is never sent by the client.
 
 Errors: 400 (`VALIDATION_ERROR`, `INVALID_BODY`, `INVALID_PARAMETER`, `INVALID_QUANTITY`), 401, 403,
-404 (`CART_ITEM_NOT_FOUND`), 409 (`CART_STORE_CONFLICT` with `cartStoreId`, `ARTICLES_UNAVAILABLE`,
-`INSUFFICIENT_STOCK`, `CART_MODIFIED`), 503 (`STORE_SERVICE_UNAVAILABLE`).
+404 (`CART_ITEM_NOT_FOUND`), 409 (`ARTICLES_UNAVAILABLE`, `INSUFFICIENT_STOCK`,
+`CART_MODIFIED`), 503 (`STORE_SERVICE_UNAVAILABLE`).
 
 Concurrency: the cart has a version (optimistic locking). A change based on an old version is refused with
 `409 CART_MODIFIED`; the client reads the cart again and retries. The order creation empties the cart only
@@ -108,7 +108,7 @@ if it is still the ordered version, so an article added during the order is neve
 
 Known limits: the exact stock is only checked when the order reserves it; when `CART_MODIFIED` happens
 after the reservation, the reserved stock is released (see Create an order).
-Out of scope for the MVP: multi-store cart, cart merge, cart expiry.
+Out of scope for the MVP: cart merge, cart expiry.
 
 ## Configuration
 
