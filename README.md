@@ -37,26 +37,32 @@ The order-service uses Flyway migrations to manage the database schema. See the 
 - Idempotency support via unique (customer_id, idempotency_key) constraint
 - Loose coupling (no foreign keys to user-service or store-service)
 
-## Architecture (hexagonal)
+## Architecture (layered)
 
-The code follows the ports and adapters architecture. Dependencies always point inwards, which
-`HexagonalArchitectureTest` (ArchUnit) checks on every build.
+The code follows a layered architecture, as described in the Dossier d'Architecture Technique (GLOP-171).
+Calls go one way only, controller → service → repository / client, which `LayeredArchitectureTest`
+(ArchUnit) checks on every build.
 
 ```text
 com.shoploc.order
-├── domain                    business objects and rules: pure Java, no Spring, no JPA
-│   └── exception             business rejections (empty cart, invalid slot...)
-├── application
-│   ├── port.in               what the service offers (CreateOrderUseCase)
-│   ├── port.out              what the service needs (CartPort, CatalogPort, StockReservationPort,
-│   │                         OrderRepository, TransactionPort)
-│   └── service               the use cases (plain Java, wired in infrastructure.config)
-└── infrastructure
-    ├── adapter.in.web        REST controller, request/response JSON, ProblemDetail errors
-    ├── adapter.out.persistence  JPA entities and adapters on the Flyway tables
-    ├── adapter.out.storeservice HTTP client to store-service (stores, prices, stock reservation)
-    └── config                Spring wiring, security, OpenAPI, settings
+├── controller   REST controllers: read the token, validate the request DTO, call one service
+├── dto          request/response bodies (validated with Jakarta Validation)
+├── service      use cases and business rules (totals computed here, never sent by the client)
+├── repository   Spring Data JPA repositories on the Flyway tables
+├── entity       JPA entities and their enums
+├── client       HTTP client to store-service (stores, prices, stock reservation)
+├── exception    business errors and their ProblemDetail mapping
+├── security     JSON answers for 401 and 403
+└── config       Spring configuration: security, OpenAPI, settings, RestClient
 ```
+
+Rules:
+
+- A controller never calls a repository: it always goes through a service.
+- `@Transactional` is put on the service layer only. No transaction is open during a call to store-service:
+  the database writes are in `CartPersistenceService` and `OrderPersistenceService`, separate beans because
+  Spring only applies `@Transactional` to calls coming from another bean.
+- Dependencies are injected through the constructor (no `@Autowired` on fields, checked by ArchUnit).
 
 ## Create an order
 
