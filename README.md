@@ -87,7 +87,15 @@ Stock reservation: for each order, order-service makes one call to the internal 
 (`POST /internal/stock-reservations`, header `X-Internal-Api-Key`). store-service reserves all the products of
 the order or none of them, and lists every article that is short. Services have no stock and are not sent.
 If a later reservation, the save or the cart clear fails, the stock already reserved is released
-(`POST /internal/stock-reservations/{orderId}/release`), so nothing stays reserved without an order.
+(`POST /internal/stock-reservations/{orderId}/release`).
+
+Known limits:
+
+- The release is tried once. If it fails, the stock stays reserved without an order and a warning with the order
+  id is logged. The durable retry comes with GLOP-99.
+- After a timeout, the release can answer 404 before the delayed reservation reaches store-service. That
+  reservation then stays without an order. To be covered with GLOP-99.
+- `POST /api/orders` has no idempotency key yet (GLOP-108): the column exists in the database but stays empty.
 
 ## Cart
 

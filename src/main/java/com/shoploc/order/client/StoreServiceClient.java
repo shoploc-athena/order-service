@@ -140,7 +140,8 @@ public class StoreServiceClient {
 
     /**
      * POST /internal/stock-reservations/{orderId}/release: gives the stock back. 200 (released or already
-     * released) is a success; 404 RESERVATION_NOT_FOUND means there was nothing to release.
+     * released) is a success; 404 RESERVATION_NOT_FOUND means there was nothing to release at that moment.
+     * Known limit (GLOP-99): after a timeout, the delayed reservation can still arrive after this 404.
      *
      * @throws StoreServiceUnavailableException any other answer, a timeout or a network error
      */

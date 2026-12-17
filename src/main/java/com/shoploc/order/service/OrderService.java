@@ -218,7 +218,7 @@ public class OrderService {
         try {
             for (PlannedOrder plannedOrder : planned) {
                 // Added before the call: after a timeout we cannot know if the stock was reserved,
-                // and releasing an order that has no reservation is harmless.
+                // and releasing an order that has no reservation is not an error (404 ignored).
                 reservedOrderIds.add(plannedOrder.order().getId());
                 storeService.reserveStock(plannedOrder.order().getId(), plannedOrder.products());
             }
