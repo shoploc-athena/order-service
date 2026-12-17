@@ -148,6 +148,28 @@ or if a secret is shorter than 32 bytes. The tests use the fake values of
 - Git
 - Docker (the integration tests start PostgreSQL with Testcontainers)
 
+## Line endings (Windows)
+
+The `.gitattributes` file fixes the line endings: `mvnw` always uses LF and `*.cmd` files always use CRLF. Without it, Git on Windows (`core.autocrlf=true`) reports `mvnw.cmd` as modified right after the clone, although its content is the same.
+
+If `git status` still shows `mvnw` or `mvnw.cmd` as modified after you pull a branch that contains `.gitattributes`:
+
+1. Look at the change before touching anything: `git diff mvnw mvnw.cmd`. If you really edited a wrapper, keep your change and stop here. If you already staged something, check it with `git diff --cached mvnw mvnw.cmd` or stash it first.
+2. If the diff only shows line endings (lines identical, only `^M` differs), restore the files from Git:
+
+```bash
+git restore mvnw mvnw.cmd
+git status
+```
+
+3. Only if `git ls-files --eol mvnw mvnw.cmd` shows `i/crlf` (the index itself holds CRLF), renormalize these two files and commit the result in a dedicated commit:
+
+```bash
+git add --renormalize mvnw mvnw.cmd
+```
+
+Do not use `git add --renormalize .`: it stages every tracked change, including work you did not want in the commit.
+
 ## Running the tests
 
 The tests run against a real, throwaway PostgreSQL (same engine as in production, `postgres:16-alpine`), started automatically with Testcontainers. No database from `docker-compose` is needed, and no in-memory database is used.
