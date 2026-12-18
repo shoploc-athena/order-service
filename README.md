@@ -8,12 +8,15 @@ The architecture documentation of ShopLoc is shared by all services, in [shoploc
 
 ## Status
 
-Core database schema implemented via Flyway migration with comprehensive test coverage (18 tests). Integration with Spring Boot REST API in progress.
+- Database schema (Flyway, GLOP-89).
+- Order creation from the cart: `POST /api/orders` (GLOP-98).
+- Cart management: `GET /api/cart`, `POST /api/cart/items`, `PUT` and `DELETE /api/cart/items/{articleId}` (GLOP-174).
 
 ## Tech stack
 
 - Java 21
-- Spring Boot (Web, Actuator)
+- Spring Boot (Web, Actuator, Security with JWT, Validation, Data JPA)
+- springdoc-openapi (contract at `/v3/api-docs`, Swagger UI at `/swagger-ui.html`)
 - Maven (wrapper included)
 - PostgreSQL 16 (for database)
 - Flyway (database migrations)
@@ -26,23 +29,129 @@ The order-service uses Flyway migrations to manage the database schema. See the 
 **Core tables** (Flyway migration `V1__create_order_tables.sql`):
 - `cart`: Customer shopping baskets (1 per customer)
 - `cart_item`: Items in cart (cascading delete)
-- `order_checkout`: Checkout sessions with idempotency keys
+- `order_checkout`: Checkout sessions (one per `POST /api/orders`, grouping one order per store)
 - `customer_order`: Main order records with payment and status tracking
 - `order_line`: Individual items within orders (no cascade delete)
 - `order_status_history`: Audit trail of all state changes (no cascade delete)
 
 **Key features**:
-- Multi-city support via store_id references (application-enforced isolation)
+- Multi-city isolation: one instance and one database per city; the JWT `city` claim must match `CITY`
 - Order status enum validation (CONFIRMED, PREPARING, READY, COLLECTED, CANCELLED, EXPIRED)
 - Payment tracking (modes: ON_SITE, ONLINE, WALLET; statuses: TO_PAY, IN_PROGRESS, PAID, FAILED, REFUND_DUE, REFUNDED)
-- Idempotency support via unique (customer_id, idempotency_key) constraint
+- Idempotency prepared in the schema only: unique (customer_id, idempotency_key) when the key is set.
+  The API does not use it yet (GLOP-108), so the column stays empty
 - Loose coupling (no foreign keys to user-service or store-service)
+
+## Architecture (layered)
+
+The code follows a layered architecture, as described in the Dossier d'Architecture Technique (GLOP-171).
+Calls go one way only, controller → service → repository / client, which `LayeredArchitectureTest`
+(ArchUnit) checks on every build.
+
+```text
+com.shoploc.order
+├── controller   REST controllers: read the token, validate the request DTO, call one service
+├── dto          request/response bodies (validated with Jakarta Validation)
+├── service      use cases and business rules (totals computed here, never sent by the client)
+├── repository   Spring Data JPA repositories on the Flyway tables
+├── entity       JPA entities and their enums
+├── client       HTTP client to store-service (stores, prices, stock reservation)
+├── exception    business errors and their ProblemDetail mapping
+├── security     JSON answers for 401 and 403
+└── config       Spring configuration: security, OpenAPI, settings, RestClient
+```
+
+Rules:
+
+- A controller never calls a repository: it always goes through a service.
+- `@Transactional` is put on the service layer only. No transaction is open during a call to store-service:
+  the database writes are in `CartPersistenceService` and `OrderPersistenceService`, separate beans because
+  Spring only applies `@Transactional` to calls coming from another bean.
+- Dependencies are injected through the constructor (no `@Autowired` on fields, checked by ArchUnit).
+
+## Create an order
+
+`POST /api/orders` (role `CUSTOMER`) turns the cart of the authenticated customer into one order per store.
+The customer is the `sub` of the token; prices and totals are read from store-service, never from the request.
+
+```json
+{
+  "slots": [
+    { "storeId": "…", "pickupSlotStart": "2026-12-18T10:00:00Z", "pickupSlotEnd": "2026-12-18T10:30:00Z" }
+  ],
+  "paymentMode": "ON_SITE"
+}
+```
+
+Errors are `application/problem+json` with a `code`: 400 (`VALIDATION_ERROR`, `INVALID_BODY`, `EMPTY_CART`,
+`INVALID_PICKUP_SLOT`), 401, 403, 404 (`STORE_NOT_FOUND`), 409 (`ARTICLES_UNAVAILABLE`, `INSUFFICIENT_STOCK`,
+with `articleIds`; `CART_MODIFIED` when the cart changed during the order), 422 (`PAYMENT_MODE_NOT_ALLOWED`:
+only `ON_SITE` is accepted until online payment is integrated),
+503 (`STORE_SERVICE_UNAVAILABLE`).
+
+Stock reservation: for each order, order-service makes one call to the internal API of store-service
+(`POST /internal/stock-reservations`, header `X-Internal-Api-Key`). store-service reserves all the products of
+the order or none of them, and lists every article that is short. Services have no stock and are not sent.
+If a later reservation, the save or the cart clear fails, the stock already reserved is released
+(`POST /internal/stock-reservations/{orderId}/release`).
+
+Known limits:
+
+- The release is tried once. If it fails, the stock stays reserved without an order and a warning with the order
+  id is logged. The durable retry comes with GLOP-99.
+- After a timeout, the release can answer 404 before the delayed reservation reaches store-service. That
+  reservation then stays without an order. To be covered with GLOP-99.
+- `POST /api/orders` has no idempotency key yet (GLOP-108): the column exists in the database but stays empty.
+
+## Cart
+
+The cart belongs to the customer of the token (role `CUSTOMER`). Every call returns the whole cart, with the
+current names and prices read from store-service (`totalCents` only counts the `available` lines).
+
+| Method and path | Body | Effect |
+|---|---|---|
+| `GET /api/cart` | | Read the cart (empty if nothing was added) |
+| `POST /api/cart/items` | `{"storeId":"…","articleId":"…","quantity":1}` | Add an article (quantities are summed) |
+| `PUT /api/cart/items/{articleId}` | `{"quantity":2}` | Change the quantity |
+| `DELETE /api/cart/items/{articleId}` | | Remove the article (no error if it is not there) |
+
+Rules: the cart can hold articles of several stores (the order makes one order per store), quantity from
+1 to 99, the article must be published in the given store and in stock. The price is never sent by the client.
+
+Errors: 400 (`VALIDATION_ERROR`, `INVALID_BODY`, `INVALID_PARAMETER`, `INVALID_QUANTITY`), 401, 403,
+404 (`CART_ITEM_NOT_FOUND`), 409 (`ARTICLES_UNAVAILABLE`, `INSUFFICIENT_STOCK`,
+`CART_MODIFIED`), 503 (`STORE_SERVICE_UNAVAILABLE`).
+
+Concurrency: the cart has a version (optimistic locking). A change based on an old version is refused with
+`409 CART_MODIFIED`; the client reads the cart again and retries. The order creation empties the cart only
+if it is still the ordered version, so an article added during the order is never lost.
+
+Known limits: the exact stock is only checked when the order reserves it; when `CART_MODIFIED` happens
+after the reservation, the reserved stock is released (see Create an order).
+Out of scope for the MVP: cart merge, cart expiry.
+
+## Configuration
+
+All values come from environment variables. Never commit real values.
+
+| Variable | Required | Default | Purpose |
+|---|---|---|---|
+| `CITY` | yes | – | City of this instance (`lille`, `paris`); tokens of another city are refused |
+| `JWT_SECRET` | yes | – | Secret shared with user-service and store-service (at least 32 bytes) |
+| `DB_URL`, `DB_USER`, `DB_PASSWORD` | no | local PostgreSQL | Database of the city |
+| `STORE_SERVICE_URL` | yes | – | store-service of the same city (docker-compose: `http://store-service-lille:8080`) |
+| `INTERNAL_API_KEY` | yes | – | Key of the `/internal/**` routes of store-service, same value as store-service (at least 32 bytes) |
+| `ORDERS_MIN_LEAD_MINUTES` | no | `30` | Shortest delay between now and the start of a pickup slot |
+
+The service refuses to start if `CITY`, `JWT_SECRET`, `STORE_SERVICE_URL` or `INTERNAL_API_KEY` is missing,
+or if a secret is shorter than 32 bytes. The tests use the fake values of
+`src/test/resources/application-test.properties`.
 
 ## Prerequisites
 
 - JDK 21
 - Git
-- Docker (to run the tests)
+- Docker (the integration tests start PostgreSQL with Testcontainers)
 
 ## Line endings (Windows)
 
@@ -81,13 +190,15 @@ The PostgreSQL container is started once per test run and shared by all the test
 ## Run locally
 
 ```bash
-./mvnw spring-boot:run
+CITY=lille JWT_SECRET=<the shared secret> INTERNAL_API_KEY=<the internal key> \
+STORE_SERVICE_URL=http://localhost:8080 SERVER_PORT=8082 ./mvnw spring-boot:run
 ```
 
-The service listens on port 8080 by default. Check that it is up:
+The service listens on port 8080 by default; here `SERVER_PORT=8082` leaves 8080 to store-service (same ports
+as in docker-compose). Check that it is up:
 
 ```bash
-curl http://localhost:8080/actuator/health
+curl http://localhost:8082/actuator/health
 ```
 
 Expected response: `{"status":"UP"}`
