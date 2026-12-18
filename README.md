@@ -25,7 +25,7 @@ The order-service uses Flyway migrations to manage the database schema. See the 
 **Core tables** (Flyway migration `V1__create_order_tables.sql`):
 - `cart`: Customer shopping baskets (1 per customer)
 - `cart_item`: Items in cart (cascading delete)
-- `order_checkout`: Checkout sessions with idempotency keys
+- `order_checkout`: Checkout sessions (one per `POST /api/orders`, grouping one order per store)
 - `customer_order`: Main order records with payment and status tracking
 - `order_line`: Individual items within orders (no cascade delete)
 - `order_status_history`: Audit trail of all state changes (no cascade delete)
@@ -34,7 +34,8 @@ The order-service uses Flyway migrations to manage the database schema. See the 
 - Multi-city isolation: one instance and one database per city; the JWT `city` claim must match `CITY`
 - Order status enum validation (CONFIRMED, PREPARING, READY, COLLECTED, CANCELLED, EXPIRED)
 - Payment tracking (modes: ON_SITE, ONLINE, WALLET; statuses: TO_PAY, IN_PROGRESS, PAID, FAILED, REFUND_DUE, REFUNDED)
-- Idempotency support via unique (customer_id, idempotency_key) constraint
+- Idempotency prepared in the schema only: unique (customer_id, idempotency_key) when the key is set.
+  The API does not use it yet (GLOP-108), so the column stays empty
 - Loose coupling (no foreign keys to user-service or store-service)
 
 ## Architecture (layered)
@@ -80,7 +81,8 @@ The customer is the `sub` of the token; prices and totals are read from store-se
 
 Errors are `application/problem+json` with a `code`: 400 (`VALIDATION_ERROR`, `INVALID_BODY`, `EMPTY_CART`,
 `INVALID_PICKUP_SLOT`), 401, 403, 404 (`STORE_NOT_FOUND`), 409 (`ARTICLES_UNAVAILABLE`, `INSUFFICIENT_STOCK`,
-with `articleIds`; `CART_MODIFIED` when the cart changed during the order), 422 (`PAYMENT_MODE_NOT_ALLOWED`),
+with `articleIds`; `CART_MODIFIED` when the cart changed during the order), 422 (`PAYMENT_MODE_NOT_ALLOWED`:
+only `ON_SITE` is accepted until online payment is integrated),
 503 (`STORE_SERVICE_UNAVAILABLE`).
 
 Stock reservation: for each order, order-service makes one call to the internal API of store-service
@@ -136,7 +138,6 @@ All values come from environment variables. Never commit real values.
 | `STORE_SERVICE_URL` | yes | – | store-service of the same city (docker-compose: `http://store-service-lille:8080`) |
 | `INTERNAL_API_KEY` | yes | – | Key of the `/internal/**` routes of store-service, same value as store-service (at least 32 bytes) |
 | `ORDERS_MIN_LEAD_MINUTES` | no | `30` | Shortest delay between now and the start of a pickup slot |
-| `PAYMENTS_ONLINE_ENABLED` | no | `false` | ONLINE payment is refused (422) while false |
 
 The service refuses to start if `CITY`, `JWT_SECRET`, `STORE_SERVICE_URL` or `INTERNAL_API_KEY` is missing,
 or if a secret is shorter than 32 bytes. The tests use the fake values of

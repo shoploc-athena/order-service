@@ -94,10 +94,16 @@ public class StoreServiceClient {
         }
     }
 
-    /** A missing inStock is read as out of stock: the cart never offers an article it cannot confirm. */
+    /**
+     * A missing inStock is read as out of stock: the cart never offers an article it cannot confirm.
+     * A missing, zero or negative price is refused as unavailable (503): free articles are out of the scope of
+     * ShopLoc, so such a price is a broken answer, and no order is ever created at a price of 0.
+     */
     private static CatalogArticle toArticle(ProductBody product) {
-        long price = product.priceCents() == null ? 0 : product.priceCents();
-        return new CatalogArticle(product.id(), product.name(), price, PRODUCT.equals(product.type()),
+        if (product.priceCents() == null || product.priceCents() <= 0) {
+            throw new StoreServiceUnavailableException("Invalid price for article " + product.id(), null);
+        }
+        return new CatalogArticle(product.id(), product.name(), product.priceCents(), PRODUCT.equals(product.type()),
                 Boolean.TRUE.equals(product.inStock()));
     }
 

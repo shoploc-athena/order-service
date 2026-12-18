@@ -99,11 +99,12 @@ public class OrderService {
         return CheckoutResponse.from(checkout);
     }
 
-    /** Only payment at the store is open for now; ONLINE needs the payment feature flag; WALLET is not available. */
-    private void checkPaymentModeAllowed(PaymentMode paymentMode) {
-        boolean allowed = paymentMode == PaymentMode.ON_SITE
-                || (paymentMode == PaymentMode.ONLINE && properties.payments().onlineEnabled());
-        if (!allowed) {
+    /**
+     * Only payment at the store is open for now. ONLINE and WALLET are refused (422): no payment is started yet,
+     * so accepting them would create an order marked TO_PAY that nobody can pay online.
+     */
+    private static void checkPaymentModeAllowed(PaymentMode paymentMode) {
+        if (paymentMode != PaymentMode.ON_SITE) {
             throw new PaymentModeNotAllowedException(paymentMode);
         }
     }

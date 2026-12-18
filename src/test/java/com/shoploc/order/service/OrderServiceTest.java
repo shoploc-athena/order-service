@@ -51,6 +51,8 @@ import com.shoploc.order.exception.UnavailableArticlesException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.springframework.transaction.annotation.Transactional;
@@ -74,17 +76,12 @@ class OrderServiceTest {
     private final StoreServiceClient storeService = mock(StoreServiceClient.class);
     private final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
 
-    private OrderService service = newService(false);
-
-    private OrderService newService(boolean onlinePaymentEnabled) {
-        ShoplocProperties properties = new ShoplocProperties("lille",
-                new ShoplocProperties.Jwt("test-secret-for-unit-tests-only-0123456789"),
-                new ShoplocProperties.Orders(MIN_LEAD_MINUTES),
-                new ShoplocProperties.Payments(onlinePaymentEnabled),
-                new ShoplocProperties.StoreService("http://store-service.test", Duration.ofSeconds(2),
-                        "test-internal-key-for-unit-tests-0123456789"));
-        return new OrderService(carts, orders, storeService, clock, properties);
-    }
+    private final OrderService service = new OrderService(carts, orders, storeService, clock,
+            new ShoplocProperties("lille",
+                    new ShoplocProperties.Jwt("test-secret-for-unit-tests-only-0123456789"),
+                    new ShoplocProperties.Orders(MIN_LEAD_MINUTES),
+                    new ShoplocProperties.StoreService("http://store-service.test", Duration.ofSeconds(2),
+                            "test-internal-key-for-unit-tests-0123456789")));
 
     @BeforeEach
     void catalogueKnowsBothStores() {
@@ -234,16 +231,6 @@ class OrderServiceTest {
 
             assertThat(create(onSite(slot)).orders()).hasSize(1);
         }
-
-        @Test
-        void acceptsOnlinePaymentWhenItIsEnabled() {
-            service = newService(true);
-            cartContains(item(BAKERY, BREAD, 1));
-
-            create(request(PaymentMode.ONLINE, slotFor(BAKERY)));
-
-            assertThat(savedCheckout().getOrders().getFirst().getPaymentMode()).isEqualTo(PaymentMode.ONLINE);
-        }
     }
 
     @Nested
@@ -274,20 +261,14 @@ class OrderServiceTest {
     @Nested
     class PaymentMode422 {
 
-        @Test
-        void refusesOnlinePaymentWhileItIsDisabled() {
-            CreateOrderRequest online = request(PaymentMode.ONLINE, slotFor(BAKERY));
+        /** Review of PR #8: no online payment is started yet, so an ONLINE order would stay TO_PAY forever. */
+        @ParameterizedTest
+        @EnumSource(value = PaymentMode.class, names = {"ONLINE", "WALLET"})
+        void refusesEveryModeButOnSiteBeforeReadingTheCart(PaymentMode paymentMode) {
+            CreateOrderRequest request = request(paymentMode, slotFor(BAKERY));
 
-            assertThatThrownBy(() -> create(online)).isInstanceOf(PaymentModeNotAllowedException.class);
+            assertThatThrownBy(() -> create(request)).isInstanceOf(PaymentModeNotAllowedException.class);
             verifyNoInteractions(carts, storeService, orders);
-        }
-
-        @Test
-        void refusesWalletPaymentEvenWhenOnlineIsEnabled() {
-            service = newService(true);
-            CreateOrderRequest wallet = request(PaymentMode.WALLET, slotFor(BAKERY));
-
-            assertThatThrownBy(() -> create(wallet)).isInstanceOf(PaymentModeNotAllowedException.class);
         }
     }
 

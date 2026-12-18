@@ -44,6 +44,6 @@ class StoreServiceClientConfigTest {
 
     private static ShoplocProperties properties() {
         return new ShoplocProperties("lille", new ShoplocProperties.Jwt("test-secret-for-unit-tests-only-0123456789"),
-                new ShoplocProperties.Orders(30), new ShoplocProperties.Payments(false), STORE_SERVICE);
+                new ShoplocProperties.Orders(30), STORE_SERVICE);
     }
 }

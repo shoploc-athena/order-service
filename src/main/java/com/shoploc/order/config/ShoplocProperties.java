@@ -9,7 +9,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * The service refuses to start if a required value is missing, instead of failing later on a request.
  */
 @ConfigurationProperties(prefix = "shoploc")
-public record ShoplocProperties(String city, Jwt jwt, Orders orders, Payments payments, StoreService storeService) {
+public record ShoplocProperties(String city, Jwt jwt, Orders orders, StoreService storeService) {
 
     private static final int MIN_SECRET_BYTES = 32;
 
@@ -19,10 +19,6 @@ public record ShoplocProperties(String city, Jwt jwt, Orders orders, Payments pa
 
     /** @param minLeadMinutes shortest delay, in minutes, between now and the start of a pickup slot */
     public record Orders(int minLeadMinutes) {
-    }
-
-    /** @param onlineEnabled ONLINE payment is refused (422) while this is false */
-    public record Payments(boolean onlineEnabled) {
     }
 
     /**
@@ -43,9 +39,6 @@ public record ShoplocProperties(String city, Jwt jwt, Orders orders, Payments pa
         }
         if (orders == null || orders.minLeadMinutes() < 0) {
             throw new IllegalStateException("shoploc.orders.min-lead-minutes must be zero or positive");
-        }
-        if (payments == null) {
-            throw new IllegalStateException("shoploc.payments.online-enabled must be set");
         }
         if (storeService == null || storeService.url() == null || storeService.url().isBlank()
                 || storeService.timeout() == null) {

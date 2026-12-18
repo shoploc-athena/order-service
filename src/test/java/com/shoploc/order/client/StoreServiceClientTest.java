@@ -52,7 +52,7 @@ class StoreServiceClientTest {
         server = MockRestServiceServer.bindTo(builder).build();
         ShoplocProperties properties = new ShoplocProperties("lille",
                 new ShoplocProperties.Jwt("test-secret-for-unit-tests-only-0123456789"),
-                new ShoplocProperties.Orders(30), new ShoplocProperties.Payments(false),
+                new ShoplocProperties.Orders(30),
                 new ShoplocProperties.StoreService(BASE, Duration.ofSeconds(2), API_KEY));
         client = new StoreServiceClient(builder.build(), properties);
     }
@@ -151,18 +151,34 @@ class StoreServiceClientTest {
         }
 
         @Test
-        void aMissingPriceIsReadAsZeroAndAnEmptyBodyAsNoArticle() {
+        void aMissingInStockIsReadAsOutOfStockAndAnEmptyBodyAsNoArticle() {
             UUID id = UUID.randomUUID();
             server.expect(requestTo(productsUrl(0))).andRespond(withSuccess(
-                    "{\"content\":[{\"id\":\"" + id + "\",\"name\":\"Free sample\",\"type\":\"PRODUCT\"}]}",
+                    "{\"content\":[{\"id\":\"" + id + "\",\"name\":\"Bread\",\"priceCents\":250,"
+                            + "\"type\":\"PRODUCT\"}]}",
                     MediaType.APPLICATION_JSON));
 
             assertThat(client.findPublishedArticles(STORE_ID))
-                    .containsExactly(new CatalogArticle(id, "Free sample", 0, true, false));
+                    .containsExactly(new CatalogArticle(id, "Bread", 250, true, false));
 
             server.reset();
             server.expect(requestTo(productsUrl(0))).andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
             assertThat(client.findPublishedArticles(STORE_ID)).isEmpty();
+        }
+
+        /** Review of PR #8: no order at a price of 0 (free articles are out of the scope of ShopLoc). */
+        @ParameterizedTest
+        @ValueSource(strings = {"", "\"priceCents\":null,", "\"priceCents\":0,", "\"priceCents\":-1,"})
+        void aMissingZeroOrNegativePriceMeansUnavailable(String price) {
+            UUID id = UUID.randomUUID();
+            server.expect(requestTo(productsUrl(0))).andRespond(withSuccess(
+                    "{\"content\":[{\"id\":\"" + id + "\",\"name\":\"Bread\"," + price
+                            + "\"type\":\"PRODUCT\",\"inStock\":true}]}",
+                    MediaType.APPLICATION_JSON));
+
+            assertThatThrownBy(() -> client.findPublishedArticles(STORE_ID))
+                    .isInstanceOf(StoreServiceUnavailableException.class)
+                    .hasMessageContaining(id.toString());
         }
 
         @Test
