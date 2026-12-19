@@ -2,6 +2,10 @@
 
 Orders and payments service of the ShopLoc platform.
 
+## Documentation
+
+The architecture documentation of ShopLoc is shared by all services, in [shoploc-infra/doc](https://github.com/shoploc-athena/shoploc-infra/tree/develop/doc): architecture, decisions (ADR), code architecture, data, communication between services, run guide. [doc/README.md](doc/README.md) links to each document and lists the sections about `order-service`.
+
 ## Status
 
 - Database schema (Flyway, GLOP-89).
