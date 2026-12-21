@@ -1,6 +1,7 @@
 package com.shoploc.order.controller;
 
 import static com.shoploc.order.support.TestTokens.bearer;
+import static com.shoploc.order.support.TestTokens.restrictedBearer;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -98,6 +99,17 @@ class ParisInstanceIntegrationTest {
                 .andExpect(jsonPath("$.items[0].name").value("Baguette"));
 
         mvc.perform(get("/api/cart").header("Authorization", bearer(customerId, "lille", "CUSTOMER")))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void aRestrictedParisTokenIsRefusedWithPasswordChangeRequiredAndARestrictedLilleTokenWith401() throws Exception {
+        mvc.perform(get("/api/cart").header("Authorization", restrictedBearer(customerId, "paris", "CUSTOMER")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("PASSWORD_CHANGE_REQUIRED"));
+
+        // The city check comes first: a Lille token stays a 401 on the Paris instance, restricted or not
+        mvc.perform(get("/api/cart").header("Authorization", restrictedBearer(customerId, "lille", "CUSTOMER")))
                 .andExpect(status().isUnauthorized());
     }
 }
