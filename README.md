@@ -36,6 +36,7 @@ The order-service uses Flyway migrations to manage the database schema. See the 
 
 **Key features**:
 - Multi-city isolation: one instance and one database per city; the JWT `city` claim must match `CITY`
+- First login: a restricted token (claim `pwd_change_required: true`, issued by user-service) gets `403 PASSWORD_CHANGE_REQUIRED` on every route
 - Order status enum validation (CONFIRMED, PREPARING, READY, COLLECTED, CANCELLED, EXPIRED)
 - Payment tracking (modes: ON_SITE, ONLINE, WALLET; statuses: TO_PAY, IN_PROGRESS, PAID, FAILED, REFUND_DUE, REFUNDED)
 - Idempotency prepared in the schema only: unique (customer_id, idempotency_key) when the key is set.
@@ -57,7 +58,7 @@ com.shoploc.order
 ├── entity       JPA entities and their enums
 ├── client       HTTP client to store-service (stores, prices, stock reservation)
 ├── exception    business errors and their ProblemDetail mapping
-├── security     JSON answers for 401 and 403
+├── security     JSON answers for 401 and 403, refusal of the restricted token (pwd_change_required)
 └── config       Spring configuration: security, OpenAPI, settings, RestClient
 ```
 

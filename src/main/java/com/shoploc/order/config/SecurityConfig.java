@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
+import com.shoploc.order.security.PasswordChangeRequiredFilter;
 import com.shoploc.order.security.ProblemJsonHandlers;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication.Type;
@@ -24,12 +25,14 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
 
 /**
  * Same JWT rules as user-service and store-service: HS256 signature, expiration, and a city claim
  * equal to the city of this instance. A token issued in Paris is refused by the Lille instance (401),
  * so a customer can never reach the orders of another city.
+ * A restricted token (claim pwd_change_required, first login) is refused with 403 PASSWORD_CHANGE_REQUIRED.
  */
 @Configuration
 @ConditionalOnWebApplication(type = Type.SERVLET)
@@ -68,6 +71,8 @@ public class SecurityConfig {
                         .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter()))
                         .authenticationEntryPoint(handlers)
                         .accessDeniedHandler(handlers))
+                // Once the token is read: a restricted token (pwd_change_required) gets 403 on every route
+                .addFilterAfter(new PasswordChangeRequiredFilter(), BearerTokenAuthenticationFilter.class)
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint(handlers)
                         .accessDeniedHandler(handlers));
