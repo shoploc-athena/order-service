@@ -1,23 +1,158 @@
-# user-service
+# order-service
 
-Accounts, authentication and loyalty service of the ShopLoc platform.
+Orders and payments service of the ShopLoc platform.
+
+## Documentation
+
+The architecture documentation of ShopLoc is shared by all services, in [shoploc-infra/doc](https://github.com/shoploc-athena/shoploc-infra/tree/develop/doc): architecture, decisions (ADR), code architecture, data, communication between services, run guide. [doc/README.md](doc/README.md) links to each document and lists the sections about `order-service`.
 
 ## Status
 
-Registration, login (JWT), password change at first login and merchant decision are implemented. Other features will be added in later iterations.
+- Database schema (Flyway, GLOP-89).
+- Order creation from the cart: `POST /api/orders` (GLOP-98).
+- Cart management: `GET /api/cart`, `POST /api/cart/items`, `PUT` and `DELETE /api/cart/items/{articleId}` (GLOP-174).
 
 ## Tech stack
 
 - Java 21
-- Spring Boot (Web, Security, Data JPA, Actuator)
-- PostgreSQL with Flyway migrations
+- Spring Boot (Web, Actuator, Security with JWT, Validation, Data JPA)
+- springdoc-openapi (contract at `/v3/api-docs`, Swagger UI at `/swagger-ui.html`)
 - Maven (wrapper included)
+- PostgreSQL 16 (for database)
+- Flyway (database migrations)
+- Testcontainers (a throwaway PostgreSQL for the tests)
+
+## Database Schema
+
+The order-service uses Flyway migrations to manage the database schema. See the ShopLoc data model documentation in the `shoploc-infra` repository for complete schema design.
+
+**Core tables** (Flyway migration `V1__create_order_tables.sql`):
+- `cart`: Customer shopping baskets (1 per customer)
+- `cart_item`: Items in cart (cascading delete)
+- `order_checkout`: Checkout sessions (one per `POST /api/orders`, grouping one order per store)
+- `customer_order`: Main order records with payment and status tracking
+- `order_line`: Individual items within orders (no cascade delete)
+- `order_status_history`: Audit trail of all state changes (no cascade delete)
+
+**Key features**:
+- Multi-city isolation: one instance and one database per city; the JWT `city` claim must match `CITY`
+- First login: a restricted token (claim `pwd_change_required: true`, issued by user-service) gets `403 PASSWORD_CHANGE_REQUIRED` on every route
+- Order status enum validation (CONFIRMED, PREPARING, READY, COLLECTED, CANCELLED, EXPIRED)
+- Payment tracking (modes: ON_SITE, ONLINE, WALLET; statuses: TO_PAY, IN_PROGRESS, PAID, FAILED, REFUND_DUE, REFUNDED)
+- Idempotency prepared in the schema only: unique (customer_id, idempotency_key) when the key is set.
+  The API does not use it yet (GLOP-108), so the column stays empty
+- Loose coupling (no foreign keys to user-service or store-service)
+
+## Architecture (layered)
+
+The code follows a layered architecture, as described in the Dossier d'Architecture Technique (GLOP-171).
+Calls go one way only, controller → service → repository / client, which `LayeredArchitectureTest`
+(ArchUnit) checks on every build.
+
+```text
+com.shoploc.order
+├── controller   REST controllers: read the token, validate the request DTO, call one service
+├── dto          request/response bodies (validated with Jakarta Validation)
+├── service      use cases and business rules (totals computed here, never sent by the client)
+├── repository   Spring Data JPA repositories on the Flyway tables
+├── entity       JPA entities and their enums
+├── client       HTTP client to store-service (stores, prices, stock reservation)
+├── exception    business errors and their ProblemDetail mapping
+├── security     JSON answers for 401 and 403, refusal of the restricted token (pwd_change_required)
+└── config       Spring configuration: security, OpenAPI, settings, RestClient
+```
+
+Rules:
+
+- A controller never calls a repository: it always goes through a service.
+- `@Transactional` is put on the service layer only. No transaction is open during a call to store-service:
+  the database writes are in `CartPersistenceService` and `OrderPersistenceService`, separate beans because
+  Spring only applies `@Transactional` to calls coming from another bean.
+- Dependencies are injected through the constructor (no `@Autowired` on fields, checked by ArchUnit).
+
+## Create an order
+
+`POST /api/orders` (role `CUSTOMER`) turns the cart of the authenticated customer into one order per store.
+The customer is the `sub` of the token; prices and totals are read from store-service, never from the request.
+
+```json
+{
+  "slots": [
+    { "storeId": "…", "pickupSlotStart": "2026-12-18T10:00:00Z", "pickupSlotEnd": "2026-12-18T10:30:00Z" }
+  ],
+  "paymentMode": "ON_SITE"
+}
+```
+
+Errors are `application/problem+json` with a `code`: 400 (`VALIDATION_ERROR`, `INVALID_BODY`, `EMPTY_CART`,
+`INVALID_PICKUP_SLOT`), 401, 403, 404 (`STORE_NOT_FOUND`), 409 (`ARTICLES_UNAVAILABLE`, `INSUFFICIENT_STOCK`,
+with `articleIds`; `CART_MODIFIED` when the cart changed during the order), 422 (`PAYMENT_MODE_NOT_ALLOWED`:
+only `ON_SITE` is accepted until online payment is integrated),
+503 (`STORE_SERVICE_UNAVAILABLE`).
+
+Stock reservation: for each order, order-service makes one call to the internal API of store-service
+(`POST /internal/stock-reservations`, header `X-Internal-Api-Key`). store-service reserves all the products of
+the order or none of them, and lists every article that is short. Services have no stock and are not sent.
+If a later reservation, the save or the cart clear fails, the stock already reserved is released
+(`POST /internal/stock-reservations/{orderId}/release`).
+
+Known limits:
+
+- The release is tried once. If it fails, the stock stays reserved without an order and a warning with the order
+  id is logged. The durable retry comes with GLOP-99.
+- After a timeout, the release can answer 404 before the delayed reservation reaches store-service. That
+  reservation then stays without an order. To be covered with GLOP-99.
+- `POST /api/orders` has no idempotency key yet (GLOP-108): the column exists in the database but stays empty.
+
+## Cart
+
+The cart belongs to the customer of the token (role `CUSTOMER`). Every call returns the whole cart, with the
+current names and prices read from store-service (`totalCents` only counts the `available` lines).
+
+| Method and path | Body | Effect |
+|---|---|---|
+| `GET /api/cart` | | Read the cart (empty if nothing was added) |
+| `POST /api/cart/items` | `{"storeId":"…","articleId":"…","quantity":1}` | Add an article (quantities are summed) |
+| `PUT /api/cart/items/{articleId}` | `{"quantity":2}` | Change the quantity |
+| `DELETE /api/cart/items/{articleId}` | | Remove the article (no error if it is not there) |
+
+Rules: the cart can hold articles of several stores (the order makes one order per store), quantity from
+1 to 99, the article must be published in the given store and in stock. The price is never sent by the client.
+
+Errors: 400 (`VALIDATION_ERROR`, `INVALID_BODY`, `INVALID_PARAMETER`, `INVALID_QUANTITY`), 401, 403,
+404 (`CART_ITEM_NOT_FOUND`), 409 (`ARTICLES_UNAVAILABLE`, `INSUFFICIENT_STOCK`,
+`CART_MODIFIED`), 503 (`STORE_SERVICE_UNAVAILABLE`).
+
+Concurrency: the cart has a version (optimistic locking). A change based on an old version is refused with
+`409 CART_MODIFIED`; the client reads the cart again and retries. The order creation empties the cart only
+if it is still the ordered version, so an article added during the order is never lost.
+
+Known limits: the exact stock is only checked when the order reserves it; when `CART_MODIFIED` happens
+after the reservation, the reserved stock is released (see Create an order).
+Out of scope for the MVP: cart merge, cart expiry.
+
+## Configuration
+
+All values come from environment variables. Never commit real values.
+
+| Variable | Required | Default | Purpose |
+|---|---|---|---|
+| `CITY` | yes | – | City of this instance (`lille`, `paris`); tokens of another city are refused |
+| `JWT_SECRET` | yes | – | Secret shared with user-service and store-service (at least 32 bytes) |
+| `DB_URL`, `DB_USER`, `DB_PASSWORD` | no | local PostgreSQL | Database of the city |
+| `STORE_SERVICE_URL` | yes | – | store-service of the same city (docker-compose: `http://store-service-lille:8080`) |
+| `INTERNAL_API_KEY` | yes | – | Key of the `/internal/**` routes of store-service, same value as store-service (at least 32 bytes) |
+| `ORDERS_MIN_LEAD_MINUTES` | no | `30` | Shortest delay between now and the start of a pickup slot |
+
+The service refuses to start if `CITY`, `JWT_SECRET`, `STORE_SERVICE_URL` or `INTERNAL_API_KEY` is missing,
+or if a secret is shorter than 32 bytes. The tests use the fake values of
+`src/test/resources/application-test.properties`.
 
 ## Prerequisites
 
 - JDK 21
 - Git
-- Docker (to run the tests)
+- Docker (the integration tests start PostgreSQL with Testcontainers)
 
 ## Line endings (Windows)
 
@@ -67,218 +202,30 @@ The tests run against a real, throwaway PostgreSQL (same engine as in production
 ./mvnw -B verify
 ```
 
-The PostgreSQL container is started once per test run and shared by all the tests. The Flyway migrations are applied to it, so the tests check the real schema and constraints.
+The PostgreSQL container is started once per test run and shared by all the tests. The Flyway migrations are applied to it, so the tests check the real schema and constraints. The first run downloads the PostgreSQL image and may take a minute or two.
 
 ## Run locally
 
 ```bash
-./mvnw spring-boot:run
+CITY=lille JWT_SECRET=<the shared secret> INTERNAL_API_KEY=<the internal key> \
+STORE_SERVICE_URL=http://localhost:8080 SERVER_PORT=8082 ./mvnw spring-boot:run
 ```
 
-The service listens on port 8080 by default. Check that it is up:
+The service listens on port 8080 by default; here `SERVER_PORT=8082` leaves 8080 to store-service (same ports
+as in docker-compose). Check that it is up:
 
 ```bash
-curl http://localhost:8080/actuator/health
+curl http://localhost:8082/actuator/health
 ```
 
 Expected response: `{"status":"UP"}`
-
-## Merchant Registration
-
-`POST /api/users/merchants` (public endpoint) with `{ "email": "...", "password": "...", "firstName": "...", "lastName": "...", "storeName": "...", "storeAddress": "..." }`.
-
-**Request validation:**
-- `email`: required, valid email format, max 255 chars. Trimmed and lowercased before storage.
-- `password`: required, 12–72 chars. UTF-8 encoding must not exceed 72 bytes.
-- `firstName`, `lastName`: required, max 100 chars each.
-- `storeName`: required, max 150 chars.
-- `storeAddress`: required, max 255 chars.
-
-**Responses:**
-- `201`: `{ requestId, status: "PENDING" }` — merchant account created, pending association approval.
-- `400`: validation error (see `errors` array with field names and messages).
-- `409`: email already exists, `code` = `EMAIL_ALREADY_EXISTS`.
-
-The email is trimmed and lowercased on both registration and login for consistency. Invalid email formats (e.g., with leading/trailing spaces) are rejected at validation layer.
-
-## Authentication
-
-`POST /api/users/auth/login` with `{ "email": "...", "password": "..." }`.
-
-* `200`: `{ accessToken, tokenType: "Bearer", expiresIn, passwordChangeRequired }` (`expiresIn` in seconds)
-* `401`: wrong email or password (same answer in both cases)
-* `403`: account not allowed to log in, with `code` = `ACCOUNT_PENDING` (for a merchant: also
-  `merchantRequestStatus` and `refusalReason`) or `ACCOUNT_DISABLED`
-
-The token is signed with HS256 and carries `sub`, `city`, `role`, `permissions`, `iat`, `exp`.
-When the password must be changed, it also carries `pwd_change_required: true` (see below); a normal token
-does not carry this claim at all.
-
-## Password change required at first login
-
-A password chosen by someone else only works for the first login. This applies to the association account
-created at startup (its password comes from `ASSOCIATION_ADMIN_PASSWORD`) and, later, to the agents created by an
-administrator. Customers and merchants choose their own password, so they are not concerned. The rule is stored in
-the column `app_user.password_change_required` (migration `V3`).
-Association accounts created before this migration must change their password too.
-
-1. Login answers `200` with `passwordChangeRequired: true`. The token (still valid 15 minutes) carries
-   `pwd_change_required: true`.
-2. With this token, every call except `POST /api/users/me/password` gets `403` (`application/problem+json`,
-   `code` = `PASSWORD_CHANGE_REQUIRED`). The other services must apply the same rule in their own JWT filter.
-3. The user changes the password; the answer contains a new, normal token, so they do not need to log in again.
-
-### Change my password
-
-`POST /api/users/me/password` (Bearer token) with `{ "currentPassword": "...", "newPassword": "..." }`.
-
-- `newPassword`: 12 to 72 characters (72 bytes max in UTF-8), same rule as sign-up, and different from the current one.
-
-**Responses:**
-- `200`: `{ accessToken, tokenType, expiresIn, passwordChangeRequired: false }`. The flag is set back to `false`.
-- `400`: `VALIDATION_ERROR` (new password too short or too long), `INVALID_CURRENT_PASSWORD`, or `PASSWORD_UNCHANGED`
-- `401`: no valid token
-- `403`: `ACCOUNT_DISABLED` / `ACCOUNT_PENDING`
-
-The password is hashed with BCrypt and never written in the logs or in the responses.
-
-Required environment variables (the service refuses to start without them):
-
-| Variable | Description |
-|---|---|
-| `JWT_SECRET` | Secret shared by all services, at least 32 bytes. Never commit it. |
-| `CITY` | City of this instance, written in every token and checked on each request. |
-| `JWT_EXPIRATION_MINUTES` | Optional, 15 by default. |
-
-## Merchant Request Management
-
-Only users with the `VALIDATE_MERCHANTS` permission can use these routes (JWT in the `Authorization: Bearer` header).
-
-### List merchant requests
-
-`GET /api/users/merchant-requests?status=PENDING&page=0&size=20`
-
-**Query parameters:**
-- `status` (optional, default: `PENDING`): filter by status — `PENDING`, `ACCEPTED`, or `REFUSED`. Invalid values return 400.
-- `page` (optional, default: 0): page number (0-indexed). Negative values are clamped to 0; large values are capped to prevent overflow.
-- `size` (optional, default: 20): items per page. Values < 1 are clamped to 1, values > 50 are capped to 50.
-
-**Responses:**
-- `200`: paginated list of merchant requests (sorted by creation date, oldest first)
-- `400`: bad request — invalid `status` or non-numeric pagination parameters
-- `401`: unauthorized — no valid JWT
-- `403`: forbidden — missing `VALIDATE_MERCHANTS` permission
-
-**Response fields (per request):**
-- `id`: UUID of the subscription request
-- `firstName`, `lastName`: merchant's name
-- `storeName`: name of the store
-- `storeAddress`: store address
-- `status`: current status (`PENDING`, `ACCEPTED`, `REFUSED`)
-- `createdAt`: request creation timestamp
-- `reviewedAt`: review timestamp (null if not yet reviewed)
-- `refusalReason`: reason for refusal if status is `REFUSED` (null otherwise)
-
-No sensitive data (email, password hash) is ever exposed.
-
-**Example:**
-```bash
-curl -H "Authorization: Bearer $TOKEN" \
-  "http://localhost:8080/api/users/merchant-requests?status=PENDING&size=20"
-```
-
-### Get merchant request detail
-
-`GET /api/users/merchant-requests/{id}`
-
-**Responses:**
-- `200`: request details (same fields as list endpoint)
-- `401`: unauthorized — no valid JWT
-- `403`: forbidden — missing `VALIDATE_MERCHANTS` permission
-- `404`: request not found
-
-**Example:**
-```bash
-curl -H "Authorization: Bearer $TOKEN" \
-  "http://localhost:8080/api/users/merchant-requests/550e8400-e29b-41d4-a716-446655440000"
-```
-
-### Accept merchant request
-
-`POST /api/users/merchant-requests/{id}/accept`: accepts the request, the merchant account becomes `ACTIVE` and can log in.
-
-**Responses:**
-- `200`: updated request
-- `401` / `403`: no token / `VALIDATE_MERCHANTS` permission missing
-- `404`: unknown request (`MERCHANT_REQUEST_NOT_FOUND`)
-- `409`: request already decided (`MERCHANT_REQUEST_ALREADY_DECIDED`) or decided concurrently (`CONCURRENT_UPDATE`)
-
-### Reject merchant request
-
-`POST /api/users/merchant-requests/{id}/reject` with `{ "refusalReason": "..." }` (required, 1–255 characters): refuses the request, the account stays `PENDING` and the reason is shown to the merchant at login.
-
-**Responses:**
-- `200`: updated request
-- `400`: reason missing or too long (`VALIDATION_ERROR`)
-- `401` / `403`: no token / `VALIDATE_MERCHANTS` permission missing
-- `404`: unknown request (`MERCHANT_REQUEST_NOT_FOUND`)
-- `409`: request already decided (`MERCHANT_REQUEST_ALREADY_DECIDED`) or decided concurrently (`CONCURRENT_UPDATE`)
-
-## First association account initialization
-
-On first startup, the service automatically creates the association admin account if the following environment variables are provided:
-
-- `ASSOCIATION_ADMIN_EMAIL`: email of the association admin
-- `ASSOCIATION_ADMIN_PASSWORD`: password (minimum 12 characters required)
-
-**Important:** These variables must never be committed. Set them in your local `.env` file or via your deployment platform. See [shoploc-infra documentation](https://github.com/shoploc-athena/shoploc-infra) for setup instructions.
-
-Example:
-```bash
-export ASSOCIATION_ADMIN_EMAIL="admin@association.local"
-export ASSOCIATION_ADMIN_PASSWORD="SecurePassphrase123!"
-./mvnw spring-boot:run
-```
-
-The account is created once and never modified on subsequent startups: a restart does not reset its password nor its
-`password_change_required` flag. If the credentials are absent or the password is too short, no account is created
-and the service starts normally.
-
-`ASSOCIATION_ADMIN_PASSWORD` is only valid for the first login: the account must change it right away (see
-[Password change required at first login](#password-change-required-at-first-login)). After that, changing the
-variable has no effect on the account.
-
-## Demo data
-
-The Spring profile `demo` loads fictitious accounts for the city of the instance (`CITY`), through the
-repeatable Flyway migrations of `src/main/resources/db/demo/<city>/`. It is enabled only by
-`docker-compose.demo.yml` in `shoploc-infra`, never in production.
-
-| City | Accounts |
-|---|---|
-| `lille` | 1 customer, 3 merchants (one per demo store of `store-service`) |
-| `paris` | 1 customer, 1 merchant |
-
-- The emails end with `@shoploc.example`, and every account is `ACTIVE` with a verified email. The
-  accounts and their password are listed in `shoploc-infra/doc/DEMO.md`.
-- The ids are fixed and shared with `store-service`: a merchant's id is the `ownerId` of their store.
-- Restarting, or replaying a changed file, never creates a duplicate (`ON CONFLICT DO NOTHING`).
-  Existing rows are not updated: reset with `docker compose down -v`.
-- A file only accepts its own city: loading the Lille data in another city stops the migration.
-
-To run it without Docker, start the service as in [Run locally](#run-locally), with the usual
-database and the variables described above (`JWT_SECRET`, `CITY`), and add the profile:
-
-```bash
-SPRING_PROFILES_ACTIVE=demo CITY=lille JWT_SECRET=<at-least-32-bytes> ./mvnw spring-boot:run
-```
 
 ## Branching and commits
 
 - `main`: release branch only.
 - `develop`: integration branch (default).
 - `feature/GLOP-xx-short-description`: one branch per Jira ticket.
-- Commit messages follow Conventional Commits and include the ticket, for example `feat(user): add health check [GLOP-12]`.
+- Commit messages follow Conventional Commits and include the ticket, for example `feat(order): add health check [GLOP-12]`.
 
 All changes go through a pull request with one approval.
 
