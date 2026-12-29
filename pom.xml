@@ -110,7 +110,7 @@
 			<scope>test</scope>
 		</dependency>
 
-		<!-- Architecture test: the domain must not depend on Spring or JPA -->
+		<!-- Architecture test: checks the dependencies between the layers (LayeredArchitectureTest) -->
 		<dependency>
 			<groupId>com.tngtech.archunit</groupId>
 			<artifactId>archunit-junit5</artifactId>

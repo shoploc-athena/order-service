@@ -51,7 +51,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 
 /**
  * /api/cart from the HTTP request to the database rows, on the Lille instance, then the cart -> order journey.
- * Only the store-service ports are replaced by mocks (their HTTP adapters have their own tests).
+ * Only the store-service client (StoreServiceClient) is replaced by a mock; it has its own test (StoreServiceClientTest).
  */
 @SpringBootTest
 @AutoConfigureMockMvc
