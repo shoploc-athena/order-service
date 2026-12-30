@@ -1,0 +1,840 @@
+{
+  "openapi" : {
+    "openapi" : "3.1.0",
+    "info" : {
+      "title" : "OpenAPI definition",
+      "version" : "v0"
+    },
+    "servers" : [ {
+      "url" : "http://localhost",
+      "description" : "Generated server url"
+    } ],
+    "tags" : [ {
+      "name" : "Stores",
+      "description" : "Store profile of a merchant"
+    }, {
+      "name" : "Products",
+      "description" : "Public catalogue of published products and services"
+    }, {
+      "name" : "Internal - stock reservations",
+      "description" : "Called by order-service with the X-Internal-Api-Key header. Not exposed by the gateway."
+    } ],
+    "paths" : {
+      "/api/stores/{id}" : {
+        "get" : {
+          "tags" : [ "Stores" ],
+          "summary" : "Public page of a store",
+          "description" : "No authentication needed. A disabled store is only visible to its owner.",
+          "operationId" : "publicProfile",
+          "parameters" : [ {
+            "name" : "id",
+            "in" : "path",
+            "required" : true,
+            "schema" : {
+              "type" : "string",
+              "format" : "uuid"
+            }
+          } ],
+          "responses" : {
+            "200" : {
+              "description" : "Public profile of the store",
+              "content" : {
+                "*/*" : {
+                  "schema" : {
+                    "$ref" : "#/components/schemas/PublicStoreResponse"
+                  }
+                }
+              }
+            },
+            "404" : {
+              "description" : "Unknown or disabled store (STORE_NOT_FOUND)",
+              "content" : {
+                "*/*" : {
+                  "schema" : {
+                    "$ref" : "#/components/schemas/PublicStoreResponse"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "put" : {
+          "tags" : [ "Stores" ],
+          "summary" : "Replace the profile of the merchant's store",
+          "description" : "Send the whole profile and the version read before; the version increases on each change. latitude and longitude set to null remove the position. The owner and the status cannot be changed.",
+          "operationId" : "update",
+          "parameters" : [ {
+            "name" : "id",
+            "in" : "path",
+            "required" : true,
+            "schema" : {
+              "type" : "string",
+              "format" : "uuid"
+            }
+          } ],
+          "requestBody" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/UpdateStoreRequest"
+                }
+              }
+            },
+            "required" : true
+          },
+          "responses" : {
+            "200" : {
+              "description" : "Store updated, with its new version",
+              "content" : {
+                "*/*" : {
+                  "schema" : {
+                    "$ref" : "#/components/schemas/StoreResponse"
+                  }
+                }
+              }
+            },
+            "400" : {
+              "description" : "Invalid body (VALIDATION_ERROR or INVALID_BODY)",
+              "content" : {
+                "*/*" : {
+                  "schema" : {
+                    "$ref" : "#/components/schemas/StoreResponse"
+                  }
+                }
+              }
+            },
+            "401" : {
+              "description" : "Missing, expired or invalid token",
+              "content" : {
+                "*/*" : {
+                  "schema" : {
+                    "$ref" : "#/components/schemas/StoreResponse"
+                  }
+                }
+              }
+            },
+            "403" : {
+              "description" : "Not a merchant, or not the owner of this store",
+              "content" : {
+                "*/*" : {
+                  "schema" : {
+                    "$ref" : "#/components/schemas/StoreResponse"
+                  }
+                }
+              }
+            },
+            "404" : {
+              "description" : "Unknown store (STORE_NOT_FOUND)",
+              "content" : {
+                "*/*" : {
+                  "schema" : {
+                    "$ref" : "#/components/schemas/StoreResponse"
+                  }
+                }
+              }
+            },
+            "409" : {
+              "description" : "Stale version (STALE_STORE_VERSION): nothing changed",
+              "content" : {
+                "*/*" : {
+                  "schema" : {
+                    "$ref" : "#/components/schemas/StoreResponse"
+                  }
+                }
+              }
+            }
+          },
+          "security" : [ {
+            "bearerAuth" : [ ]
+          } ]
+        }
+      },
+      "/internal/stock-reservations" : {
+        "post" : {
+          "tags" : [ "Internal - stock reservations" ],
+          "summary" : "Reserve the stock of every line of an order (all or nothing, idempotent per order)",
+          "operationId" : "reserve",
+          "requestBody" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ReserveRequest"
+                }
+              }
+            },
+            "required" : true
+          },
+          "responses" : {
+            "201" : {
+              "description" : "Reserved: one RESERVED reservation per article",
+              "content" : {
+                "application/json" : {
+                  "schema" : {
+                    "$ref" : "#/components/schemas/OrderReservations"
+                  }
+                }
+              }
+            },
+            "200" : {
+              "description" : "Same call already done: the existing reservations, stock unchanged",
+              "content" : {
+                "application/json" : {
+                  "schema" : {
+                    "$ref" : "#/components/schemas/OrderReservations"
+                  }
+                }
+              }
+            },
+            "400" : {
+              "description" : "VALIDATION_ERROR (missing orderId, no lines, quantity not strictly positive), INVALID_BODY or DUPLICATE_ARTICLE",
+              "content" : {
+                "application/problem+json" : {
+                  "schema" : {
+                    "$ref" : "#/components/schemas/ProblemDetail"
+                  }
+                }
+              }
+            },
+            "401" : {
+              "description" : "Missing or wrong internal key",
+              "content" : {
+                "application/problem+json" : {
+                  "schema" : {
+                    "$ref" : "#/components/schemas/ProblemDetail"
+                  }
+                }
+              }
+            },
+            "404" : {
+              "description" : "ARTICLE_NOT_FOUND, unknown articles in `articles`",
+              "content" : {
+                "application/problem+json" : {
+                  "schema" : {
+                    "$ref" : "#/components/schemas/ProblemDetail"
+                  }
+                }
+              }
+            },
+            "409" : {
+              "description" : "Nothing reserved. INSUFFICIENT_STOCK (articles out of stock or with too little stock in `articles`), NOT_A_PRODUCT, RESERVATION_MISMATCH (this order already reserved other lines) or STALE_STOCK_VERSION",
+              "content" : {
+                "application/problem+json" : {
+                  "schema" : {
+                    "$ref" : "#/components/schemas/ProblemDetail"
+                  },
+                  "examples" : {
+                    "INSUFFICIENT_STOCK" : {
+                      "description" : "INSUFFICIENT_STOCK",
+                      "value" : {
+                        "type" : "about:blank",
+                        "title" : "Conflict",
+                        "status" : 409,
+                        "detail" : "Not enough stock for 1 article(s): nothing was reserved",
+                        "instance" : "/internal/stock-reservations",
+                        "code" : "INSUFFICIENT_STOCK",
+                        "articles" : [ {
+                          "articleId" : "8a1c3f2e-4b5d-4c6e-9f70-1a2b3c4d5e6f",
+                          "requested" : 3,
+                          "available" : 1
+                        } ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "security" : [ {
+            "internalApiKey" : [ ]
+          } ]
+        }
+      },
+      "/internal/stock-reservations/{orderId}/release" : {
+        "post" : {
+          "tags" : [ "Internal - stock reservations" ],
+          "summary" : "Release the reservations of an order (cancelled order): the quantities go back on sale",
+          "operationId" : "release",
+          "parameters" : [ {
+            "name" : "orderId",
+            "in" : "path",
+            "required" : true,
+            "schema" : {
+              "type" : "string",
+              "format" : "uuid"
+            }
+          } ],
+          "responses" : {
+            "200" : {
+              "description" : "Released, or already released (then nothing changes)",
+              "content" : {
+                "application/json" : {
+                  "schema" : {
+                    "$ref" : "#/components/schemas/OrderReservations"
+                  }
+                }
+              }
+            },
+            "400" : {
+              "description" : "INVALID_BODY: orderId is not a UUID",
+              "content" : {
+                "application/problem+json" : {
+                  "schema" : {
+                    "$ref" : "#/components/schemas/ProblemDetail"
+                  }
+                }
+              }
+            },
+            "401" : {
+              "description" : "Missing or wrong internal key",
+              "content" : {
+                "application/problem+json" : {
+                  "schema" : {
+                    "$ref" : "#/components/schemas/ProblemDetail"
+                  }
+                }
+              }
+            },
+            "404" : {
+              "description" : "RESERVATION_NOT_FOUND: no reservation for this order",
+              "content" : {
+                "application/problem+json" : {
+                  "schema" : {
+                    "$ref" : "#/components/schemas/ProblemDetail"
+                  }
+                }
+              }
+            },
+            "409" : {
+              "description" : "INVALID_RESERVATION_STATE: already CONSUMED (picked up), nothing changed; or STALE_STOCK_VERSION",
+              "content" : {
+                "application/problem+json" : {
+                  "schema" : {
+                    "$ref" : "#/components/schemas/ProblemDetail"
+                  }
+                }
+              }
+            }
+          },
+          "security" : [ {
+            "internalApiKey" : [ ]
+          } ]
+        }
+      },
+      "/api/products" : {
+        "get" : {
+          "tags" : [ "Products" ],
+          "summary" : "List published articles from active stores",
+          "description" : "Public, ordered by name then ID. Prices are integer cents. Services are always in stock; product stock is availableQuantity > 0. Exact quantities and internal image metadata are not exposed.",
+          "operationId" : "findAll",
+          "parameters" : [ {
+            "name" : "storeId",
+            "in" : "query",
+            "required" : false,
+            "schema" : {
+              "type" : "string",
+              "format" : "uuid"
+            }
+          }, {
+            "name" : "page",
+            "in" : "query",
+            "required" : false,
+            "schema" : {
+              "type" : "string",
+              "default" : "0",
+              "minimum" : 0
+            }
+          }, {
+            "name" : "size",
+            "in" : "query",
+            "required" : false,
+            "schema" : {
+              "type" : "string",
+              "default" : "20",
+              "maximum" : 100,
+              "minimum" : 1
+            }
+          } ],
+          "responses" : {
+            "200" : {
+              "description" : "Page of articles including image IDs and URLs",
+              "content" : {
+                "*/*" : {
+                  "schema" : {
+                    "$ref" : "#/components/schemas/PageCatalogArticle"
+                  }
+                }
+              }
+            },
+            "400" : {
+              "description" : "Invalid store ID or pagination parameters"
+            }
+          }
+        }
+      }
+    },
+    "components" : {
+      "schemas" : {
+        "OrderReservations" : {
+          "type" : "object",
+          "properties" : {
+            "orderId" : {
+              "type" : "string",
+              "format" : "uuid"
+            },
+            "reservations" : {
+              "type" : "array",
+              "items" : {
+                "$ref" : "#/components/schemas/Reservation"
+              }
+            }
+          }
+        },
+        "Reservation" : {
+          "type" : "object",
+          "properties" : {
+            "id" : {
+              "type" : "string",
+              "format" : "uuid"
+            },
+            "articleId" : {
+              "type" : "string",
+              "format" : "uuid"
+            },
+            "quantity" : {
+              "type" : "integer",
+              "format" : "int32"
+            },
+            "status" : {
+              "type" : "string",
+              "enum" : [ "RESERVED", "CONSUMED", "RELEASED" ]
+            }
+          }
+        },
+        "ProblemDetail" : {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "format" : "uri"
+            },
+            "title" : {
+              "type" : "string"
+            },
+            "status" : {
+              "type" : "integer",
+              "format" : "int32"
+            },
+            "detail" : {
+              "type" : "string"
+            },
+            "instance" : {
+              "type" : "string",
+              "format" : "uri"
+            },
+            "properties" : {
+              "type" : "object",
+              "additionalProperties" : { }
+            }
+          }
+        },
+        "ReservationLine" : {
+          "type" : "object",
+          "properties" : {
+            "articleId" : {
+              "type" : "string",
+              "format" : "uuid"
+            },
+            "quantity" : {
+              "type" : "integer",
+              "format" : "int32",
+              "exclusiveMinimum" : 0
+            }
+          },
+          "required" : [ "articleId", "quantity" ]
+        },
+        "ReserveRequest" : {
+          "type" : "object",
+          "properties" : {
+            "orderId" : {
+              "type" : "string",
+              "format" : "uuid",
+              "description" : "Generated by order-service before the call. Replaying the same orderId with the same lines returns the existing reservations."
+            },
+            "lines" : {
+              "type" : "array",
+              "items" : {
+                "$ref" : "#/components/schemas/ReservationLine"
+              },
+              "maxItems" : 100,
+              "minItems" : 0
+            }
+          },
+          "required" : [ "lines", "orderId" ]
+        },
+        "PublicStoreResponse" : {
+          "type" : "object",
+          "properties" : {
+            "id" : {
+              "type" : "string",
+              "format" : "uuid"
+            },
+            "name" : {
+              "type" : "string"
+            },
+            "description" : {
+              "type" : "string"
+            },
+            "address" : {
+              "type" : "string"
+            },
+            "latitude" : {
+              "type" : "number"
+            },
+            "longitude" : {
+              "type" : "number"
+            },
+            "pickupExpiryDelayMin" : {
+              "type" : "integer",
+              "format" : "int32"
+            }
+          }
+        },
+        "CatalogArticle" : {
+          "type" : "object",
+          "properties" : {
+            "id" : {
+              "type" : "string",
+              "format" : "uuid"
+            },
+            "storeId" : {
+              "type" : "string",
+              "format" : "uuid"
+            },
+            "storeName" : {
+              "type" : "string"
+            },
+            "name" : {
+              "type" : "string"
+            },
+            "description" : {
+              "type" : "string"
+            },
+            "priceCents" : {
+              "type" : "integer",
+              "format" : "int64"
+            },
+            "type" : {
+              "type" : "string",
+              "enum" : [ "PRODUCT", "SERVICE" ]
+            },
+            "inStock" : {
+              "type" : "boolean"
+            },
+            "images" : {
+              "type" : "array",
+              "items" : {
+                "$ref" : "#/components/schemas/Image"
+              }
+            }
+          }
+        },
+        "Image" : {
+          "type" : "object",
+          "properties" : {
+            "id" : {
+              "type" : "string",
+              "format" : "uuid"
+            },
+            "url" : {
+              "type" : "string"
+            }
+          }
+        },
+        "PageCatalogArticle" : {
+          "type" : "object",
+          "properties" : {
+            "totalPages" : {
+              "type" : "integer",
+              "format" : "int32"
+            },
+            "totalElements" : {
+              "type" : "integer",
+              "format" : "int64"
+            },
+            "size" : {
+              "type" : "integer",
+              "format" : "int32"
+            },
+            "content" : {
+              "type" : "array",
+              "items" : {
+                "$ref" : "#/components/schemas/CatalogArticle"
+              }
+            },
+            "number" : {
+              "type" : "integer",
+              "format" : "int32"
+            },
+            "sort" : {
+              "$ref" : "#/components/schemas/SortObject"
+            },
+            "pageable" : {
+              "$ref" : "#/components/schemas/PageableObject"
+            },
+            "numberOfElements" : {
+              "type" : "integer",
+              "format" : "int32"
+            },
+            "first" : {
+              "type" : "boolean"
+            },
+            "last" : {
+              "type" : "boolean"
+            },
+            "empty" : {
+              "type" : "boolean"
+            }
+          }
+        },
+        "PageableObject" : {
+          "type" : "object",
+          "properties" : {
+            "offset" : {
+              "type" : "integer",
+              "format" : "int64"
+            },
+            "paged" : {
+              "type" : "boolean"
+            },
+            "pageNumber" : {
+              "type" : "integer",
+              "format" : "int32"
+            },
+            "pageSize" : {
+              "type" : "integer",
+              "format" : "int32"
+            },
+            "sort" : {
+              "$ref" : "#/components/schemas/SortObject"
+            },
+            "unpaged" : {
+              "type" : "boolean"
+            }
+          }
+        },
+        "SortObject" : {
+          "type" : "object",
+          "properties" : {
+            "empty" : {
+              "type" : "boolean"
+            },
+            "sorted" : {
+              "type" : "boolean"
+            },
+            "unsorted" : {
+              "type" : "boolean"
+            }
+          }
+        }
+      },
+      "securitySchemes" : {
+        "internalApiKey" : {
+          "type" : "apiKey",
+          "description" : "Key shared by the services (INTERNAL_API_KEY)",
+          "name" : "X-Internal-Api-Key",
+          "in" : "header"
+        },
+        "bearerAuth" : {
+          "type" : "http",
+          "scheme" : "bearer",
+          "bearerFormat" : "JWT"
+        }
+      }
+    }
+  },
+  "exchanges" : [ {
+    "name" : "store",
+    "method" : "GET",
+    "path" : "/api/stores/10000000-0000-0000-0000-000000000001",
+    "requestBody" : null,
+    "status" : 200,
+    "contentType" : "application/json",
+    "responseBody" : {
+      "id" : "10000000-0000-0000-0000-000000000001",
+      "name" : "Bakery",
+      "description" : null,
+      "address" : "Lille",
+      "latitude" : null,
+      "longitude" : null,
+      "pickupExpiryDelayMin" : 30
+    }
+  }, {
+    "name" : "store-not-found",
+    "method" : "GET",
+    "path" : "/api/stores/10000000-0000-0000-0000-000000000001",
+    "requestBody" : null,
+    "status" : 404,
+    "contentType" : "application/problem+json",
+    "responseBody" : {
+      "detail" : "Store not found: 10000000-0000-0000-0000-000000000001",
+      "status" : 404,
+      "title" : "Not Found",
+      "code" : "STORE_NOT_FOUND"
+    }
+  }, {
+    "name" : "catalogue",
+    "method" : "GET",
+    "path" : "/api/products?storeId=10000000-0000-0000-0000-000000000001&page=0&size=100",
+    "requestBody" : null,
+    "status" : 200,
+    "contentType" : "application/json",
+    "responseBody" : {
+      "content" : [ {
+        "id" : "20000000-0000-0000-0000-000000000001",
+        "storeId" : "10000000-0000-0000-0000-000000000001",
+        "storeName" : "Bakery",
+        "name" : "Bread",
+        "description" : null,
+        "priceCents" : 250,
+        "type" : "PRODUCT",
+        "inStock" : true,
+        "images" : [ ]
+      } ],
+      "empty" : false,
+      "first" : true,
+      "last" : true,
+      "number" : 0,
+      "numberOfElements" : 1,
+      "pageable" : {
+        "offset" : 0,
+        "pageNumber" : 0,
+        "pageSize" : 100,
+        "paged" : true,
+        "sort" : {
+          "empty" : true,
+          "sorted" : false,
+          "unsorted" : true
+        },
+        "unpaged" : false
+      },
+      "size" : 100,
+      "sort" : {
+        "empty" : true,
+        "sorted" : false,
+        "unsorted" : true
+      },
+      "totalElements" : 1,
+      "totalPages" : 1
+    }
+  }, {
+    "name" : "reserve-created",
+    "method" : "POST",
+    "path" : "/internal/stock-reservations",
+    "requestBody" : "{\"orderId\":\"30000000-0000-0000-0000-000000000001\",\"lines\":[{\"articleId\":\"20000000-0000-0000-0000-000000000001\",\"quantity\":2}]}",
+    "status" : 201,
+    "contentType" : "application/json",
+    "responseBody" : {
+      "orderId" : "30000000-0000-0000-0000-000000000001",
+      "reservations" : [ ]
+    }
+  }, {
+    "name" : "reserve-replayed",
+    "method" : "POST",
+    "path" : "/internal/stock-reservations",
+    "requestBody" : "{\"orderId\":\"30000000-0000-0000-0000-000000000001\",\"lines\":[{\"articleId\":\"20000000-0000-0000-0000-000000000001\",\"quantity\":2}]}",
+    "status" : 200,
+    "contentType" : "application/json",
+    "responseBody" : {
+      "orderId" : "30000000-0000-0000-0000-000000000001",
+      "reservations" : [ ]
+    }
+  }, {
+    "name" : "insufficient-stock",
+    "method" : "POST",
+    "path" : "/internal/stock-reservations",
+    "requestBody" : "{\"orderId\":\"30000000-0000-0000-0000-000000000001\",\"lines\":[{\"articleId\":\"20000000-0000-0000-0000-000000000001\",\"quantity\":2}]}",
+    "status" : 409,
+    "contentType" : "application/problem+json",
+    "responseBody" : {
+      "detail" : "Not enough stock for 1 article(s): nothing was reserved",
+      "status" : 409,
+      "title" : "Conflict",
+      "code" : "INSUFFICIENT_STOCK",
+      "articles" : [ {
+        "articleId" : "20000000-0000-0000-0000-000000000001",
+        "requested" : 2,
+        "available" : 1
+      } ]
+    }
+  }, {
+    "name" : "article-not-found",
+    "method" : "POST",
+    "path" : "/internal/stock-reservations",
+    "requestBody" : "{\"orderId\":\"30000000-0000-0000-0000-000000000001\",\"lines\":[{\"articleId\":\"20000000-0000-0000-0000-000000000001\",\"quantity\":2}]}",
+    "status" : 404,
+    "contentType" : "application/problem+json",
+    "responseBody" : {
+      "detail" : "Unknown article(s): nothing was reserved",
+      "status" : 404,
+      "title" : "Not Found",
+      "code" : "ARTICLE_NOT_FOUND",
+      "articles" : [ {
+        "articleId" : "20000000-0000-0000-0000-000000000001"
+      } ]
+    }
+  }, {
+    "name" : "invalid-request",
+    "method" : "POST",
+    "path" : "/internal/stock-reservations",
+    "requestBody" : "{\"orderId\":\"30000000-0000-0000-0000-000000000001\",\"lines\":[{\"articleId\":\"20000000-0000-0000-0000-000000000001\",\"quantity\":0}]}",
+    "status" : 400,
+    "contentType" : "application/problem+json",
+    "responseBody" : {
+      "detail" : "Invalid reservation request",
+      "status" : 400,
+      "title" : "Bad Request",
+      "code" : "VALIDATION_ERROR",
+      "errors" : [ {
+        "message" : "must be greater than 0",
+        "field" : "lines[0].quantity"
+      } ]
+    }
+  }, {
+    "name" : "release",
+    "method" : "POST",
+    "path" : "/internal/stock-reservations/30000000-0000-0000-0000-000000000001/release",
+    "requestBody" : null,
+    "status" : 200,
+    "contentType" : "application/json",
+    "responseBody" : {
+      "orderId" : "30000000-0000-0000-0000-000000000001",
+      "reservations" : [ ]
+    }
+  }, {
+    "name" : "release-not-found",
+    "method" : "POST",
+    "path" : "/internal/stock-reservations/30000000-0000-0000-0000-000000000001/release",
+    "requestBody" : null,
+    "status" : 404,
+    "contentType" : "application/problem+json",
+    "responseBody" : {
+      "detail" : "No reservation for order 30000000-0000-0000-0000-000000000001",
+      "status" : 404,
+      "title" : "Not Found",
+      "code" : "RESERVATION_NOT_FOUND"
+    }
+  }, {
+    "name" : "release-conflict",
+    "method" : "POST",
+    "path" : "/internal/stock-reservations/30000000-0000-0000-0000-000000000001/release",
+    "requestBody" : null,
+    "status" : 409,
+    "contentType" : "application/problem+json",
+    "responseBody" : {
+      "detail" : "Cannot change a CONSUMED reservation to RELEASED",
+      "status" : 409,
+      "title" : "Conflict",
+      "code" : "INVALID_RESERVATION_STATE"
+    }
+  } ]
+}

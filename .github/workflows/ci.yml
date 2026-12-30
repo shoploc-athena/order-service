@@ -41,8 +41,35 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check out the current provider
+        uses: actions/checkout@v7
+        with:
+          repository: shoploc-athena/store-service
+          ref: develop
+          path: .contract-provider
+          persist-credentials: false
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+
+      - name: Export the provider HTTP and OpenAPI contracts
+        working-directory: .contract-provider
+        run: ./mvnw -B -Dtest=OrderServiceContractTest test
+
+      - name: Check consumed responses and OpenAPI compatibility
+        run: ./mvnw -B -Dtest=StoreServiceClientTest,StoreServiceContractTest -DstoreServiceContract=.contract-provider/target/contracts/store-service.json test
+
   docker:
-    needs: build
+    needs: [build, contracts]
     if: github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     permissions:

@@ -8,6 +8,7 @@ import static org.springframework.test.web.client.ExpectedCount.once;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.anything;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.headerDoesNotExist;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withResourceNotFound;
@@ -82,6 +83,8 @@ class StoreServiceClientTest {
         @Test
         void readsAnActiveStoreAndIgnoresUnknownFields() {
             server.expect(requestTo(BASE + "/api/stores/" + STORE_ID)).andExpect(method(HttpMethod.GET))
+                    .andExpect(headerDoesNotExist("Authorization"))
+                    .andExpect(headerDoesNotExist(StoreServiceClient.API_KEY_HEADER))
                     .andRespond(withSuccess("""
                             {"id":"%s","name":"Bakery","description":"Fresh bread","address":"1 rue de Lille",
                              "latitude":50.6,"longitude":3.0,"pickupExpiryDelayMin":30}""".formatted(STORE_ID),
@@ -119,6 +122,9 @@ class StoreServiceClientTest {
             UUID breadId = UUID.randomUUID();
             UUID wrappingId = UUID.randomUUID();
             server.expect(requestTo(productsUrl(0)))
+                    .andExpect(method(HttpMethod.GET))
+                    .andExpect(headerDoesNotExist("Authorization"))
+                    .andExpect(headerDoesNotExist(StoreServiceClient.API_KEY_HEADER))
                     .andRespond(withSuccess(page(List.of(product(breadId, "PRODUCT"), product(wrappingId, "SERVICE"))),
                             MediaType.APPLICATION_JSON));
 
@@ -189,6 +195,22 @@ class StoreServiceClientTest {
                     .isInstanceOf(StoreServiceUnavailableException.class)
                     .hasMessageContaining(STORE_ID.toString());
         }
+
+        @Test
+        void aNetworkFailureOnEitherPublicReadMeansUnavailable() {
+            server.expect(requestTo(BASE + "/api/stores/" + STORE_ID)).andRespond(request -> {
+                throw new IOException("Connection refused");
+            });
+            server.expect(requestTo(productsUrl(0))).andRespond(request -> {
+                throw new IOException("Connection refused");
+            });
+
+            assertThatThrownBy(() -> client.findActiveStore(STORE_ID))
+                    .isInstanceOf(StoreServiceUnavailableException.class);
+            assertThatThrownBy(() -> client.findPublishedArticles(STORE_ID))
+                    .isInstanceOf(StoreServiceUnavailableException.class);
+            server.verify();
+        }
     }
 
     @Nested
@@ -221,6 +243,8 @@ class StoreServiceClientTest {
             server.expect(once(), requestTo(RESERVE_URL))
                     .andExpect(method(HttpMethod.POST))
                     .andExpect(header(StoreServiceClient.API_KEY_HEADER, API_KEY))
+                    .andExpect(headerDoesNotExist("Authorization"))
+                    .andExpect(content().contentType(MediaType.APPLICATION_JSON))
                     .andExpect(content().json("""
                             {"orderId":"%s","lines":[
                               {"articleId":"%s","quantity":2},
@@ -342,6 +366,17 @@ class StoreServiceClientTest {
             assertThatThrownBy(() -> client.reserveStock(orderId, lines))
                     .isInstanceOf(StoreServiceUnavailableException.class);
         }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"VALIDATION_ERROR", "INVALID_BODY", "DUPLICATE_ARTICLE"})
+        void anInvalidRequestMeansUnavailable(String code) {
+            server.expect(requestTo(RESERVE_URL)).andRespond(withStatus(HttpStatus.BAD_REQUEST)
+                    .contentType(MediaType.APPLICATION_PROBLEM_JSON).body(problem(400, code)));
+
+            assertThatThrownBy(() -> client.reserveStock(orderId, List.of(product(1))))
+                    .isInstanceOf(StoreServiceUnavailableException.class);
+            server.verify();
+        }
     }
 
     @Nested
@@ -355,6 +390,7 @@ class StoreServiceClientTest {
             server.expect(once(), requestTo(releaseUrl))
                     .andExpect(method(HttpMethod.POST))
                     .andExpect(header(StoreServiceClient.API_KEY_HEADER, API_KEY))
+                    .andExpect(headerDoesNotExist("Authorization"))
                     .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
 
             assertThatCode(() -> client.releaseStock(orderId)).doesNotThrowAnyException();
@@ -384,6 +420,16 @@ class StoreServiceClientTest {
             server.expect(requestTo(releaseUrl)).andRespond(withServerError());
 
             assertThatThrownBy(() -> client.releaseStock(orderId)).isInstanceOf(StoreServiceUnavailableException.class);
+        }
+
+        @Test
+        void aNetworkErrorDuringReleaseMeansUnavailable() {
+            server.expect(requestTo(releaseUrl)).andRespond(request -> {
+                throw new IOException("Connection refused");
+            });
+
+            assertThatThrownBy(() -> client.releaseStock(orderId)).isInstanceOf(StoreServiceUnavailableException.class);
+            server.verify();
         }
     }
 }
