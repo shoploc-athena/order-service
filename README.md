@@ -217,7 +217,7 @@ changed field types, newly required inputs and changed authentication fail the c
 fields and optional query parameters may be added. Validation, conflict and release errors are replayed
 through the real client. This is a focused consumed-contract check, not a full OpenAPI diff of every API.
 
-The store-service GLOP-194 PR must be merged first. Update the baseline only after reviewing a deliberate
+Update the baseline only after reviewing a deliberate
 contract change with both services; generate it from the provider test, never edit it by hand.
 
 ## Run locally
